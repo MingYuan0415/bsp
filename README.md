@@ -34,8 +34,9 @@ the root project configures and initializes.
 
 ## Integration and Configuration
 
-The component requires ESP-IDF 5.0 or later. Add this directory to
-`EXTRA_COMPONENT_DIRS` in the consuming project; this project uses:
+The component manifest requires ESP-IDF 5.0 or later; the ESP32-P4 backend uses
+the project's ESP-IDF 6.1 baseline. Add this directory to `EXTRA_COMPONENT_DIRS`
+in the consuming project; this project uses:
 
 ```cmake
 set(EXTRA_COMPONENT_DIRS layers/bsp)
@@ -81,8 +82,8 @@ enabling non-TE Direct DMA has been observed to cause a blue line at the top and
 GUI freeze, so no production or experimental entry point is kept. The P4
 backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer and
 DMA limit, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
-vendor reference clock and is verified on hardware before enabling PSRAM Direct
-DMA.
+vendor reference clock and must be verified on hardware before enabling PSRAM
+Direct DMA.
 
 ## ESP32-P4 board
 
@@ -216,8 +217,8 @@ GPIO0 active-low wake.
 
 ## Third-Party Code
 
-Do not modify `XPowersLib/src/`, ESP-IDF or managed components directly;
-prefer upgrading the dependency and keep board-level corrections in this
-repository's wrappers. The XPowersLib version, upstream commit and license
+Do not modify `XPowersLib/src/`; upgrade the dependency and keep board-level
+corrections in this repository's wrappers. The repository-wide rules for
+ESP-IDF and `managed_components/` are in [`AGENTS.md`](../../AGENTS.md). The XPowersLib version, upstream commit and license
 boundary are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). This
 repository is MIT licensed.

@@ -17,7 +17,7 @@
 
 ## 集成与配置
 
-组件要求 ESP-IDF 5.0 及以上。在调用工程中将本目录加入 `EXTRA_COMPONENT_DIRS`；本项目使用：
+组件清单要求 ESP-IDF 5.0 及以上；ESP32-P4 后端使用本项目的 ESP-IDF 6.1 基线。在调用工程中将本目录加入 `EXTRA_COMPONENT_DIRS`；本项目使用：
 
 ```cmake
 set(EXTRA_COMPONENT_DIRS layers/bsp)
@@ -139,4 +139,5 @@ adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该
 
 ## 第三方代码
 
-不要直接修改 `XPowersLib/src/`、ESP-IDF 或 managed components；优先升级依赖，板级修正放在本仓库 wrapper 中。XPowersLib 的版本、上游提交和许可边界见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。本仓库采用 MIT 许可证。
+不要直接修改 `XPowersLib/src/`；优先升级依赖，板级修正放在本仓库 wrapper 中。ESP-IDF 与
+`managed_components/` 的仓库级规则见 [`AGENTS.md`](../../AGENTS.md)。XPowersLib 的版本、上游提交和许可边界见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。本仓库采用 MIT 许可证。

@@ -12,6 +12,7 @@ When a downloaded file is used for a design decision, record its SHA-256 and
 revision in `documents.yaml` before relying on it.
 
 Hardware facts that code depends on (pins, buses, addresses, reset order,
-strapping and power rails) stay in the board backend and its README. Do not
+strapping and power rails) stay in the board backend and
+[`layers/bsp/README.md`](../README.md). Do not
 copy a whole datasheet into a source comment; cite the registry entry and the
 concrete board file instead.
