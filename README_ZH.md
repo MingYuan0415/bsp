@@ -43,8 +43,8 @@ PCM 格式、音量、mute 和目标 PA 状态由上层运行时产品配置传�
 `board_audio_init()` 完成后 PA 保持关闭；未先调用 `bsp_audio_configure()` 时
 `bsp_audio_start()` 返回 `ESP_ERR_INVALID_STATE`。
 
-显示传输配置属于板级 profile，不通过 Kconfig 覆盖。S3 Waveshare 后端固定为
-368 x 448 RGB565、40 MHz QSPI、10 行逻辑传输、44 行物理 DMA 上限、queue depth 2，
+显示传输配置属于板级 profile，不通过 Kconfig 覆盖。[S3 显示配置](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)固定为
+368 x 448 RGB565、40 MHz QSPI、5 行传输、44 行物理 DMA 上限、队列深度 1，
 并关闭 PSRAM Direct DMA 和 TE 同步。40 MHz 是项目经验值，并非 SH8601A preliminary
 Table 14 保证的频率；既有 80 MHz 对照收益不足。ESP-IDF 6.1 下启用非 TE Direct
 DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验配置入口。P4 后端固定为

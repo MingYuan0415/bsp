@@ -72,9 +72,9 @@ in by the upper-layer runtime product configuration. After
 `ESP_ERR_INVALID_STATE` when `bsp_audio_configure()` has not been called first.
 
 Display transport configuration is a board-level profile and is not overridden
-through Kconfig. The S3 Waveshare backend is fixed at 368 x 448 RGB565,
-40 MHz QSPI, a 10-line logical transfer, a 44-line physical DMA limit and queue
-depth 2, with PSRAM Direct DMA and TE sync disabled. 40 MHz is an empirical
+through Kconfig. The [S3 display profile](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)
+sets 368 x 448 RGB565, 40 MHz QSPI, a 5-line transfer, a 44-line physical DMA
+limit and queue depth 1, with PSRAM Direct DMA and TE sync disabled. 40 MHz is an empirical
 project value, not a rate guaranteed by SH8601A preliminary Table 14; the
 existing 80 MHz comparison showed insufficient benefit. Under ESP-IDF 6.1,
 enabling non-TE Direct DMA has been observed to cause a blue line at the top and
