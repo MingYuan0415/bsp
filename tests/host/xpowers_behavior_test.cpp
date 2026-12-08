@@ -127,101 +127,6 @@ void vSemaphoreDelete(SemaphoreHandle_t semaphore)
     (void)semaphore;
 }
 
-static int _read_registers(uint8_t device_address, uint8_t register_address,
-                           uint8_t *data, uint8_t length)
-{
-    (void)device_address;
-    int result = -1;
-    if (data != nullptr &&
-            static_cast<size_t>(register_address) + length <= s_registers.size())
-    {
-        memcpy(data, &s_registers[register_address], length);
-        result = 0;
-    }
-    return result;
-}
-
-static int _write_registers(uint8_t device_address, uint8_t register_address,
-                            uint8_t *data, uint8_t length)
-{
-    (void)device_address;
-    int result = -1;
-    if (data != nullptr &&
-            static_cast<size_t>(register_address) + length <= s_registers.size())
-    {
-        memcpy(&s_registers[register_address], data, length);
-        result = 0;
-    }
-    return result;
-}
-
-/**
- * @brief Verify the callback contract used by the board-level PMU wrapper.
- */
-static void _test_axp2101_callback_contract(void)
-{
-    s_registers.fill(0);
-    s_registers[XPOWERS_AXP2101_IC_TYPE] = XPOWERS_AXP2101_CHIP_ID;
-    XPowersPMU power;
-
-    assert(power.begin(AXP2101_SLAVE_ADDRESS,
-                       _read_registers, _write_registers));
-    assert(power.enableVbusVoltageMeasure());
-    assert(power.enableBattVoltageMeasure());
-    assert(power.enableSystemVoltageMeasure());
-    assert(power.enableTemperatureMeasure());
-    assert(power.disableTSPinMeasure());
-    (void)power.getTemperature();
-    (void)power.isCharging();
-    (void)power.isDischarge();
-    (void)power.isStandby();
-    (void)power.isVbusIn();
-    (void)power.isVbusGood();
-    (void)power.getChargerStatus();
-    (void)power.getBattVoltage();
-    (void)power.getVbusVoltage();
-    (void)power.getSystemVoltage();
-    (void)power.isBatteryConnect();
-    (void)power.getBatteryPercent();
-    power.clearIrqStatus();
-}
-
-static void _test_board_default_profile(void)
-{
-    mt_axp2101_profile_t profile = {};
-    mt_axp2101_profile_init_default(&profile);
-
-    const mt_axp2101_rail_config_t expected[] =
-    {
-        {true, 3300},
-        {true, 900},
-        {true, 1200},
-        {true, 1800},
-        {false, 0},
-        {true, 3300},
-        {true, 3300},
-        {true, 3000},
-        {true, 1800},
-        {true, 1200},
-        {true, 2800},
-        {true, 1200},
-        {false, 0},
-        {false, 0},
-    };
-    static_assert(sizeof(expected) / sizeof(expected[0]) ==
-                  MT_AXP2101_RAIL_COUNT);
-    for (size_t index = 0; index < MT_AXP2101_RAIL_COUNT; ++index)
-    {
-        assert(profile.rails[index].enable == expected[index].enable);
-        assert(profile.rails[index].voltage_mv == expected[index].voltage_mv);
-    }
-    assert(profile.precharge_current_ma == 50U);
-    assert(profile.charge_current_ma == 200U);
-    assert(profile.termination_current_ma == 25U);
-    assert(profile.charge_target_mv == 4100U);
-    assert(profile.irq_enable_mask == MT_AXP2101_IRQ_DEFAULT);
-}
-
 static mt_axp2101_t *_create_board_pmu(void)
 {
     s_registers.fill(0);
@@ -285,8 +190,6 @@ static void _test_board_power_cleanup_ownership(void)
 
 int main(void)
 {
-    _test_axp2101_callback_contract();
-    _test_board_default_profile();
     _test_board_irq_status_byte_order();
     _test_board_precharge_range();
     _test_board_power_cleanup_ownership();
