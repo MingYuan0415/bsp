@@ -17,6 +17,7 @@ struct fake_i2c_bus
 struct fake_i2c_device
 {
     uint8_t registers[256];
+    unsigned reads;
     uint16_t address;
     uint32_t clock_hz;
     bool added;
@@ -104,6 +105,7 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
     assert(write_data != NULL && write_size == 1U);
     assert(read_data != NULL);
     assert(timeout_ms == BOARD_IMU_I2C_TIMEOUT_MS);
+    ++s_i2c_device.reads;
     memcpy(read_data, &s_i2c_device.registers[write_data[0]], read_size);
     return ESP_OK;
 }
@@ -199,7 +201,7 @@ int main(void)
     assert(s_i2c_device.address == BOARD_IMU_I2C_ADDRESS);
     assert(s_i2c_device.clock_hz == 400000U);
     assert(s_delayed_ticks == 15U);
-    assert((expander.input_mask & BOARD_IMU_INT1_PIN) != 0U);
+    assert(expander.input_mask == 0U);
     assert(s_i2c_device.registers[0x02U] == 0x48U);
     assert(s_i2c_device.registers[0x03U] == 0x16U);
     assert(s_i2c_device.registers[0x04U] == 0x26U);
@@ -226,7 +228,9 @@ int main(void)
 
     _prepare_sample_registers();
     board_imu_sample_t sample;
+    s_i2c_device.reads = 0;
     assert(board_imu_read(imu, &sample) == ESP_OK);
+    assert(s_i2c_device.reads == 1);
     _assert_close(sample.accel_g[0], 2.0F);
     _assert_close(sample.accel_g[1], -2.0F);
     _assert_close(sample.accel_g[2], 1.0F);

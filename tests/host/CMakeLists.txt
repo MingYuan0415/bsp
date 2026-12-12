@@ -14,6 +14,7 @@ set_property(CACHE BSP_SANITIZER PROPERTY STRINGS none address thread)
 add_executable(xpowers_behavior_test
     xpowers_behavior_test.cpp
     ../../waveshare/esp32-s3-touch-amoled-1.8/board_power.c
+    ../../waveshare/common/board_power_common.c
     ../../waveshare/common/mt_axp2101.cpp
     ../../XPowersLib/src/XPowersLibInterface.cpp
 )
@@ -120,6 +121,8 @@ target_compile_options(board_tca9554_test PRIVATE
     -Werror
 )
 
+find_package(Threads REQUIRED)
+target_link_libraries(board_tca9554_test PRIVATE Threads::Threads)
 add_test(NAME board_tca9554_test COMMAND board_tca9554_test)
 
 add_executable(board_imu_bridge_test
@@ -147,11 +150,15 @@ add_test(NAME board_imu_bridge_test COMMAND board_imu_bridge_test)
 
 add_executable(mt_pcf85063_alarm_test
     mt_pcf85063_alarm_test.c
+    ../device/bench_rtc.c
     ../../waveshare/esp32-s3-touch-amoled-1.8/mt_pcf85063.c
 )
 
 target_include_directories(mt_pcf85063_alarm_test PRIVATE
     rtc_fakes
+    fakes
+    ../../include
+    ../device
     ../../waveshare/esp32-s3-touch-amoled-1.8
 )
 
@@ -204,11 +211,14 @@ add_test(NAME board_audio_format_test COMMAND board_audio_format_test)
 
 add_executable(board_sdspi_test
     board_sdspi_test.c
+    ../../waveshare/common/board_sd_volume.c
+    ../../waveshare/esp32-p4-wifi6-touch-lcd-3.5/board_sdmmc.c
     ../../waveshare/esp32-s3-touch-amoled-1.8/board_sdspi.c
 )
 
 target_include_directories(board_sdspi_test PRIVATE
     sdspi_fakes
+    ../../waveshare/esp32-p4-wifi6-touch-lcd-3.5
     ../../waveshare/esp32-s3-touch-amoled-1.8
 )
 
@@ -227,7 +237,7 @@ add_test(NAME board_sdspi_test COMMAND board_sdspi_test)
 add_executable(board_audio_lifecycle_test
     board_audio_lifecycle_test.c
     audio_fakes/board_audio_fakes.c
-    ../../waveshare/esp32-s3-touch-amoled-1.8/board_audio.c
+    ../../waveshare/common/board_audio.c
     ../../waveshare/common/board_audio_format.c
 )
 
@@ -265,7 +275,32 @@ target_compile_options(board_display_lease_test PRIVATE
 
 add_test(NAME board_display_lease_test COMMAND board_display_lease_test)
 
+set(P4_BOARD ../../waveshare/esp32-p4-wifi6-touch-lcd-3.5)
+add_executable(board_p4_test board_p4_test.c ../../src/bsp_hal.c
+    ${P4_BOARD}/board_init.c ${P4_BOARD}/board_display.c ${P4_BOARD}/board_input.c)
+target_include_directories(board_p4_test PRIVATE fakes ../../include ${P4_BOARD})
+target_compile_definitions(board_p4_test PRIVATE MT_BOARD_HAS_SD=1)
+target_compile_features(board_p4_test PRIVATE c_std_11)
+target_compile_options(board_p4_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME board_p4_test COMMAND board_p4_test)
+
+add_executable(board_input_test board_input_test.c ../../waveshare/common/board_input_common.c)
+target_include_directories(board_input_test PRIVATE input_fakes fakes ../../include ${P4_BOARD})
+target_compile_features(board_input_test PRIVATE c_std_11)
+target_compile_options(board_input_test PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(board_input_test PRIVATE Threads::Threads)
+add_test(NAME board_input_test COMMAND board_input_test)
+
+add_executable(bench_result_test bench_result_test.c)
+target_include_directories(bench_result_test PRIVATE ../device)
+target_compile_features(bench_result_test PRIVATE c_std_11)
+target_compile_options(bench_result_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME bench_result_test COMMAND bench_result_test)
+
 set(BSP_C_TEST_TARGETS
+    bench_result_test
+    board_input_test
+    board_p4_test
     board_display_state_test
     board_display_suspend_test
     board_display_lease_test

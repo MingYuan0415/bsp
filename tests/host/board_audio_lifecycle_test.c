@@ -51,6 +51,7 @@ static uint8_t _read_audio_sample(void)
     size_t received = 0U;
     assert(bsp_audio_read(samples, sizeof(samples), &received, 20U) == ESP_OK);
     assert(received == sizeof(samples));
+    assert(bsp_audio_write(samples, sizeof(samples), &received, 20U) == ESP_OK);
     return samples[0];
 }
 

@@ -9,10 +9,12 @@
 - `include/bsp_hal.h`：公共 HAL，定义生命周期、能力位、显示端口及 screen/input/RTC/power/IMU/audio/SD 操作表。
 - `include/bsp_audio.h`：ES8311/NS4150B 音频路径的板级控制 API。
 - `src/`：与具体开发板解耦的事务式 HAL 注册表。
+- `waveshare/common/` 共享输入任务、按键消抖、音频流、电源生命周期、AXP2101 和 FAT 卷管理。引脚、供电配置、IRQ 接线和存储总线由各板后端管理。
 - `waveshare/esp32-s3-touch-amoled-1.8/`：板级引脚、驱动封装和资源初始化/回滚实现。
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`：ESP32-P4 引脚、ST7796 SPI 显示、FT6336 触摸、按键输入、AXP2101 电源、ES8311 音频和 SDMMC 存储。
 - `waveshare/<board>/docs/documents.yaml`：板卡官方资料登记表（来源 URL、版本、获取日期、适用范围和再分发状态）。PDF 默认 `link-only`；合法获取的本地副本放在被 Git 忽略的 `docs-local/`。
-- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频和 SDSPI 聚焦测试。
+- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI 和 SDMMC 测试。
+- `tests/device/` 包含双板可选的独立基准测试。
 - `XPowersLib/src/`：固定版本的第三方 PMU 库快照。
 
 ## 集成与配置
@@ -48,8 +50,12 @@ PCM 格式、音量、mute 和目标 PA 状态由上层运行时产品配置传�
 并关闭 PSRAM Direct DMA 和 TE 同步。40 MHz 是项目经验值，并非 SH8601A preliminary
 Table 14 保证的频率；既有 80 MHz 对照收益不足。ESP-IDF 6.1 下启用非 TE Direct
 DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验配置入口。P4 后端固定为
-320 x 480 RGB565、80 MHz 4-wire SPI、20 行传输/DMA 上限、queue depth 2，并关闭
+320 x 480 RGB565、80 MHz 4-wire SPI、20 行传输请求和 HAL DMA 上限、queue depth 2，并关闭
 PSRAM Direct DMA 和 TE；80 MHz 为厂商参考时钟，须在真机验证后再启用 PSRAM 直 DMA。
+
+行数描述 SPI 传输请求和 HAL 约定。IDF 6.1 按 DMA 描述符边界向上取整。
+估算内部中转缓冲区时可通过 `spi_bus_get_max_transaction_len()` 获取总线实际事务上限。
+P4 请求 12,800 B 时，实际事务上限为 16,368 B。
 
 ## ESP32-P4 板型
 
@@ -57,10 +63,10 @@ ESP32-P4-WIFI6-Touch-LCD-3.5 后端持有显示、触摸、按键输入和 AXP21
 
 | 功能 | 接线与行为 | HAL/API |
 | --- | --- | --- |
-| ST7796 | 320 x 480 RGB565，SPI2 80 MHz；MOSI GPIO20、SCLK GPIO21、CS GPIO23、DC GPIO26、RST GPIO27、背光 GPIO28（LEDC，10-bit/5 kHz）。面板初始化后保持隐藏，首次 `resume_commit` 才显示。panel IO 将一次条带拆成 20 行 DMA 块，queue depth 2 | `BSP_CAPABILITY_DISPLAY`；`bsp_display_port_t.transport` 导出 SPI、80 MHz、1 data line、20 行传输/DMA 上限和 queue 2 |
-| FT6336 | I2C SCL GPIO8 / SDA GPIO7、400 kHz，复位 GPIO29，中断 GPIO50；首个可见帧前保持中断关闭 | `BSP_CAPABILITY_TOUCH`；`bsp_display_get_port()->touch` |
-| 按键 | HOME=GPIO35、POWER=GPIO49，均低有效；20 ms 采样、3 次消抖、1 s 长按 | `BSP_CAPABILITY_INPUT`；`bsp_hal_get_input()` |
-| AXP2101 | I2C 地址 `0x34`，SCL8/SDA7、400 kHz。启动轨已为 SoC、C6 和面板供电，因此板级 profile 不重编程轨表，只配置充电（50/200/25 mA、4.1 V）、电池检测、电量计和 IRQ mask。AXP IRQ 未接 P4，状态位通过 I2C 轮询 | `BSP_CAPABILITY_POWER`；`bsp_hal_get_power()`；`board_power_get_info()` / `board_power_poll_irq()` |
+| ST7796 | 320 x 480 RGB565，SPI2 80 MHz；MOSI GPIO20、SCLK GPIO21、CS GPIO23、DC GPIO26、RST GPIO27、背光 GPIO28（LEDC，5 kHz，亮度 0–255 映射至占空比 0–1023）。面板初始化后保持隐藏，首次 `resume_commit` 才显示。SPI 请求 20 行，queue depth 2 | `BSP_CAPABILITY_DISPLAY`；`bsp_display_port_t.transport` 导出 SPI、80 MHz、1 data line、20 行传输/DMA 上限和 queue 2 |
+| FT6336 | I2C SCL GPIO8 / SDA GPIO7、400 kHz，事务超时 20 ms，复位 GPIO29，中断 GPIO50；首个可见帧前保持中断关闭 | `BSP_CAPABILITY_TOUCH`；`bsp_display_get_port()->touch` |
+| 按键 | HOME 在 GPIO35 上低有效。K1 经 T2 反相，POWER 在 GPIO49 上高有效，由 R29 外部上拉；20 ms 采样、3 次消抖、1 s 长按 | `BSP_CAPABILITY_INPUT`；`bsp_hal_get_input()` |
+| AXP2101 | I2C 地址 `0x34`，SCL8/SDA7、200 kHz。启动轨已为 SoC、C6 和面板供电，因此板级 profile 不重编程轨表，只配置充电（50/200/25 mA、4.1 V）、电池检测、电量计和 IRQ mask。AXP IRQ 未接 P4，状态位通过 I2C 轮询 | `BSP_CAPABILITY_POWER`；`bsp_hal_get_power()`；`board_power_get_info()` / `board_power_poll_irq()` |
 | ES8311 | I2S0：MCLK GPIO13、SCLK GPIO12、DOUT GPIO9、LRCK GPIO10、DIN GPIO11；ES8311 挂在共享 I2C，PA 使能 GPIO53（NS4150B），采集 PGA 36 dB。默认 16 kHz/16-bit 立体声；通过 `esp_codec_dev` 共享 | `BSP_CAPABILITY_AUDIO`；`bsp_hal_get_audio()` |
 | SDMMC | Slot 0、4-bit，默认 20 MHz（`max_freq_khz` 最高 40 MHz）；CLK GPIO43、CMD GPIO44、D0-D3 GPIO39-42；IO 由片内 LDO4 供电；无卡检测脚，由存储服务按需挂载。FATFS 通过 VFS，格式化需显式开启 | `BSP_CAPABILITY_SD`；`bsp_hal_get_sd()` |
 | 唤醒 | GPIO35/49 不是 RTC IO，且 P4 无 GPIO light-sleep 唤醒源。`board_get_wakeup_descriptor()` 返回空，`app_runtime` 跳过 `system_pm_init`，保留 app-manager 的息屏路径 | `bsp_get_wakeup_descriptor()` |
@@ -80,34 +86,57 @@ rev >=3.0 互斥。
 target 或 manifest rule 选择，不能通过 `CONFIG_BOARD_TYPE_*` 改变
 `REQUIRES`/`PRIV_REQUIRES`。未注册 target 必须停止配置，不得回退到本板后端。
 
-## 硬件适配
+## ESP32-S3 板型
 
 | 功能 | 当前接线与行为 | HAL/API |
 | --- | --- | --- |
-| QMI8658C | I2C 地址 `0x6b`；EXIO6 为 INT1，任务上下文轮询；默认请求 100 Hz、+/-4 g、+/-64 dps | `BSP_CAPABILITY_IMU`、`bsp_hal_get_imu()`；`configure`、`read`、`set_enabled`、`get_interrupt_level` |
+| QMI8658C | I2C 地址 `0x6b`；EXIO6 为 INT1，任务上下文轮询，单次连续读取 20 字节状态与传感器数据；默认请求 100 Hz、+/-4 g、+/-64 dps | `BSP_CAPABILITY_IMU`、`bsp_hal_get_imu()`；`configure`、`read`、`set_enabled`、`get_interrupt_level` |
 | ES8311/NS4150B | ES8311 通过共享 I2C 配置，I2S 全双工传输；NS4150B 由 3.3 V 供电，150 kOhm 输入电阻对应 6.02 dB 增益，GPIO46 控制 PA。PA 引脚只由 BSP 持有：ES8311 配置的 `pa_pin` 为 -1，否则 codec 会在 `ES_PA_SETUP` 时重新 `gpio_config()` 同一引脚 | `BSP_CAPABILITY_AUDIO`、`bsp_hal_get_audio()` 和 `bsp_audio_*`；支持配置、start/stop、read/write、音量、静音和 PA |
-| SD | SDSPI 使用 SPI3，MOSI/MISO/CLK 为 GPIO1/3/2，EXIO7 经 GPIO wrapper 作为低有效 CS，默认 20 MHz | `BSP_CAPABILITY_SD`、`bsp_hal_get_sd()`；mount/unmount 和挂载状态查询 |
-| AXP2101 | EXIO5 为低有效 IRQ；轮询时读取并清除 latched status | `BSP_CAPABILITY_POWER`、`bsp_hal_get_power()`；`get_info` 和 `poll_irq` |
-| PCF85063 | EXIO3 为低有效 RTC_INT；支持重复日历 alarm、pending 查询和清除 | `BSP_CAPABILITY_RTC`、`bsp_hal_get_rtc()`；`alarm_configure/disable/get_status/clear/poll_interrupt` |
-| AMOLED TE | 面板 TE 连接 GPIO13，但当前真机未检测到有效边沿，板级 profile 固定关闭。非 TE 路径下 BSP 将单次 SPI DMA 分块限制为 5 行（3,680 B），传输队列深度为 1，因此内部 DMA bounce 峰值限制为 3,680 B；非 TE 不启用 PSRAM 直 DMA。绘制缓冲尺寸与渲染条带策略属于显示 adapter 消费者 | `bsp_display_port_t.transport` 导出 QSPI、40 MHz、4 data lines、16 bpp、传输和 DMA 行数；`te` 仅导出同步状态、GPIO 与边沿 |
+| SD | SDSPI 使用 SPI3，MOSI/MISO/CLK 为 GPIO1/3/2，EXIO7 经单引脚 GPIO wrapper 作为低有效 CS，默认 20 MHz | `BSP_CAPABILITY_SD`、`bsp_hal_get_sd()`；mount/unmount 和挂载状态查询 |
+| AXP2101 | EXIO5 为低有效 IRQ；轮询时只确认快照中已读到的状态位 | `BSP_CAPABILITY_POWER`、`bsp_hal_get_power()`；`get_info` 和 `poll_irq` |
+| PCF85063 | EXIO3 为低有效 RTC_INT；探测时保留 STOP、测试与小时模式，设置 UTC 时停钟并回读校验后再启动。支持重复日历 alarm、pending 查询和清除 | `BSP_CAPABILITY_RTC`、`bsp_hal_get_rtc()`；`alarm_configure/disable/get_status/clear/poll_interrupt` |
+| AMOLED TE | 面板 TE 连接 GPIO13，但当前真机未检测到有效边沿，板级 profile 固定关闭。SPI 请求 5 行（3,680 B），队列深度 1，关闭 PSRAM 直 DMA。绘制缓冲尺寸与渲染条带策略属于显示 adapter 消费者 | `bsp_display_port_t.transport` 导出 QSPI、40 MHz、4 data lines、16 bpp、传输和 DMA 行数；`te` 仅导出同步状态、GPIO 与边沿 |
 
 AXP2101 默认 profile 与原理图一致：DCDC1/2/3/4 为 3.3/0.9/1.2/1.8 V，DCDC5 关闭；ALDO1/2/3/4 为 3.3/3.3/3.0/1.8 V；BLDO1/2 为 1.2/2.8 V；CPUSLDO 为 1.2 V；DLDO1/2 关闭。充电参数为预充 50 mA、恒流 200 mA、终止 25 mA、目标 4.1 V，并启用电池检测、Gauge、主电池充电以及电池/VBUS/电源键/充电状态 IRQ。
+
+## 共用设备行为
+
+输入任务确认暂停后阻塞等待。启动或恢复时已按住的按键须先释放才会上报新事件。
+S3 的 POWER 读取失败后每秒重试，HOME 仍每 20 ms 采样。采样中断会取消本次按压，
+连续三次确认释放才恢复正常判断。已发出 DOWN 时仅补 UP，不再发 CLICK 或 LONG_PRESS。
+恢复输入任务时重置重试等待时间，并对中断的按压重新连续采样三次确认释放。
+每次注册的回调只接收本次已收到 DOWN 的按键所产生的 UP、CLICK 和 LONG_PRESS。
+注销会清除各按键的归属，即使随后用同一回调和上下文重新注册也不会延续旧序列。
+
+S3 的 TCA9554 方向与输出更新共用设备互斥锁，写失败后下次更新会先回读两个寄存器。
+CS 包装器的唯一逻辑引脚映射到 EXIO7。
+
+PCF85063 在同一把锁内检查日历和时钟模式后才设置闹钟。遇到 STOP、OS、测试模式、
+12 小时模式或非法日期时保留原闹钟，仍可查询、关闭或清除闹钟。
+
+AXP2101 遥测读取两次，按需追加一次电量百分比读取。轮询 IRQ 在设备锁内读取快照，
+只对已观测位写 1 清除，未确认事件保留到下次轮询。
 
 SD 的 `/sdcard`、最多 5 个文件和 16 KiB allocation unit 由根运行时产品配置传入。
 普通 init/start 永不请求格式化；只有上层显式且代际匹配的恢复操作才允许在
 `FR_NO_FILESYSTEM` / `FR_INT_ERR` 后重建分区并格式化。健康挂载上的恢复不擦除文件。
-BSP 自己持有 card、SDSPI device、diskio、FatFs、VFS、SPI bus 与虚拟 CS 的
-所有权，不调用 SDK 的 sdcard mount/unmount/format 组合 helper。主动格式化使用
+
+两板均接受 2–13 字节、末尾无斜杠的绝对挂载路径。IDF 6.1 FatFs 会截断更长的查找键。
+重复挂载要求路径、有效文件数上限和分配单元相同，恢复标志仅用于新挂载。
+未挂载或等待清理时路径为 NULL，使用有效输出地址查询容量返回 ESP_ERR_INVALID_STATE。
+
+两板共用 diskio、FatFs 和 VFS 管理。S3 还持有 SPI 总线、SDSPI 设备和虚拟 CS。
+P4 释放 SDMMC 槽 0、DAT3 和 LDO4，保留槽 1 上的 Hosted 通信。
+槽位创建失败时，P4 仅释放自己新建且仍为空的控制器。移除槽位失败后，若重试时控制器仍有
+已注册槽位，驱动会单独查询槽位 0 的状态。无法确认时继续保留 DAT3 和 LDO4。
+运行时串行处理 Hosted 与 SD 的启停。主动格式化使用
 `f_mount(NULL)` → `f_mkfs()` → `f_mount()` → 容量复核；恢复重建另先调用 `f_fdisk()`。
-只有重新挂载成功且容量可读、非零才报告格式化成功。失败立即清除 mounted；
-所有失败阶段均保留实际资源标记，`board_sdspi_unmount()` 从未完成阶段重试，
-不重复释放已完成阶段。先移除 raw VFS route，失败时仍保留完整 FATFS context；
-再销毁 SDK FATFS context（其内部重复 unregister 的 INVALID_STATE 表示 route
-已移除），防止 VFS callback 保留悬空指针或重复释放。
+只有重新挂载成功且容量可读、非零才报告格式化成功。格式化或卸载失败时清除挂载状态，重试只处理尚未释放的资源。
+IDF 6.1 在注销 VFS 路径时销毁 FAT 上下文，因此卷只注销一次。
 
 ## HAL 使用约束
 
-先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU 和音频初始化失败时不会阻止 BSP 就绪，SD 能力表示接线和 expander 可用，消费者仍须处理无卡或挂载失败。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
+先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU 和音频初始化失败时不会阻止 BSP 就绪，SD 能力表示板卡支持对应的存储总线，消费者仍须处理无卡或挂载失败。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
 
 `bsp_display_get_port()` 和 `bsp_hal_get_*()` 返回借用对象；显示端口由 BSP 生命周期所有者
 （`app_runtime`）通过 `bsp_display_acquire()` 独占持有（同一时刻仅一个持有者），其余组件在该租约下消费端口，
@@ -131,11 +160,45 @@ ctest --test-dir /tmp/bsp-host --output-on-failure
 
 该套件覆盖固定显示 transport profile、显示状态/休眠、AXP2101 callback 与默认
 profile、QMI8658C 转换和 EXIO6 轮询、PCF85063 alarm 与 EXIO3、ES8311
-格式/生命周期，以及 SDSPI 虚拟 CS 和失败清理重试。本套件自身不演练消费者的显示
+格式/生命周期、TCA9554 并发更新、P4 背光和回滚、输入采样中断和任务握手、
+闹钟恢复，以及 SDSPI 和 SDMMC 挂载、格式化和清理故障注入。本套件自身不演练消费者的显示
 adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该 adapter 的
 套件负责。
 
 宿主测试不替代硬件验证。显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。
+
+## 独立板级基准测试
+
+在临时工程副本的 `main/CMakeLists.txt` 中，将 `esp_driver_spi esp_driver_i2s
+esp_driver_i2c esp_driver_gpio sdmmc` 加入 `PRIV_REQUIRES`，并在文件末尾加入
+`include("${PROJECT_DIR}/layers/bsp/tests/device/bench.cmake")`。配置好板卡和产品后在副本内执行以下命令。
+
+```sh
+idf.py -DBENCH_BASE_ONLY=ON -DBENCH_SECONDS=120 -DBENCH_TEST_CARD=OFF reconfigure
+python3 tools/agent/mt.py build idf
+```
+
+此镜像替换应用启动流程，测量 1,000 次输入暂停与恢复、I2S 分配、四组 DMA 配置、16 次音频重启、
+100 次屏幕循环、DMA 堆和从 PSRAM
+提交至栅栏完成的全屏传输。第 0 轮预热 30 秒，第 1–3 轮以微秒记录耗时，每 10 帧单独计时一次
+PMU 读取。帧耗时不含界面渲染。`BENCH_BASE_ONLY=OFF` 遍历 SPI 传输请求和队列深度，
+最后一组同时将 PMU 调至 400 kHz。构建缓存会保留这些选项。
+
+S3 首组还会记录唤醒配置，按 10 ms 间隔读取 201 次 IMU 数据，用传感器时间戳、就绪位和
+EXIO6 电平区分总线故障与重复样本。若 RTC 日历有效、闹钟和 EXIO3 均处于空闲状态，
+测试会设置秒闹钟，核对引脚和挂起标志，再关闭闹钟，恢复原有五个匹配字节并核验空闲状态。
+恢复尝试三次仍失败时记录原始字节并停止测试。若原有匹配项均已禁用，显示测试后会再次核验。
+已有挂起闹钟时跳过测试，整个过程不写日历。
+输入暂停测试仅验证任务握手。
+
+`BENCH_TEST_CARD=ON` 仅用于已授权且至少有 2 MiB 空闲空间的专用卡。每种块大小独占新建
+`/sdcard/MTBENCH.TMP`，写入并校验 512 KiB 后删除自己的文件，预热期间并发重复测试。
+同名文件已存在时停止卡测试。仅测试基础配置时，P4 在显示测试后启用 Hosted C6 链路并再次读写测试卡。
+格式化和故障注入仅在主机执行。
+
+每项检查分别报告 PASS、FAIL 或 SKIP，汇总计数覆盖所有配置。任一检查失败时，
+即使清理或后续检查成功，最终仍报告 `sweep failed`。跳过的项目需单独核对。
+测试结束后用正式产品镜像恢复设备并核对启动身份。
 
 ## 第三方代码
 

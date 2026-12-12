@@ -6,7 +6,9 @@
 #include "esp_err.h"
 
 #include "board_init.h"
+#include "board_sd_config.h"
 #include "board_audio.h"
+#include "board_audio_ops.h"
 #include "board_power.h"
 #include "board_sdmmc.h"
 #include "bsp_audio.h"
@@ -103,14 +105,6 @@ static const bsp_screen_ops_t s_screen_ops =
     .set_power = _screen_set_power,
 };
 
-static const bsp_input_ops_t s_input_ops =
-{
-    .register_handler = board_input_register_handler,
-    .unregister_handler = board_input_unregister_handler,
-    .prepare_sleep = board_input_prepare_sleep,
-    .complete_sleep = board_input_complete_sleep,
-};
-
 static esp_err_t _power_poll_irq(uint32_t *status)
 {
     if (status == NULL)
@@ -133,82 +127,6 @@ static const bsp_power_ops_t s_power_ops =
     .poll_irq = _power_poll_irq,
 };
 
-static bool _audio_is_available(void)
-{
-    return bsp_audio_is_available();
-}
-
-static esp_err_t _audio_configure(const bsp_audio_config_t *config)
-{
-    return bsp_audio_configure(config);
-}
-
-static esp_err_t _audio_start(void)
-{
-    return bsp_audio_start();
-}
-
-static esp_err_t _audio_stop(void)
-{
-    return bsp_audio_stop();
-}
-
-static esp_err_t _audio_write(void *data, size_t size, size_t *written,
-                              uint32_t timeout_ms)
-{
-    return bsp_audio_write(data, size, written, timeout_ms);
-}
-
-static esp_err_t _audio_read(void *data, size_t size, size_t *read,
-                             uint32_t timeout_ms)
-{
-    return bsp_audio_read(data, size, read, timeout_ms);
-}
-
-static esp_err_t _audio_set_volume(uint8_t volume)
-{
-    return bsp_audio_set_volume(volume);
-}
-
-static uint8_t _audio_get_volume(void)
-{
-    uint8_t volume = 0U;
-    (void)bsp_audio_get_volume(&volume);
-    return volume;
-}
-
-static esp_err_t _audio_set_mute(bool muted)
-{
-    return bsp_audio_set_mute(muted);
-}
-
-static bool _audio_get_mute(void)
-{
-    bool muted = false;
-    (void)bsp_audio_get_mute(&muted);
-    return muted;
-}
-
-static esp_err_t _audio_set_pa(bool enabled)
-{
-    return bsp_audio_set_pa(enabled);
-}
-
-static const bsp_audio_ops_t s_audio_ops =
-{
-    .is_available = _audio_is_available,
-    .configure = _audio_configure,
-    .start = _audio_start,
-    .stop = _audio_stop,
-    .write = _audio_write,
-    .read = _audio_read,
-    .set_volume = _audio_set_volume,
-    .get_volume = _audio_get_volume,
-    .set_mute = _audio_set_mute,
-    .get_mute = _audio_get_mute,
-    .set_pa = _audio_set_pa,
-};
-
 static bool _sd_is_available(void)
 {
     return true;
@@ -216,9 +134,8 @@ static bool _sd_is_available(void)
 
 static esp_err_t _sd_mount(const bsp_sd_config_t *config)
 {
-    if (config == NULL || config->mount_point == NULL ||
-            strlen(config->mount_point) >=
-            sizeof(((board_sdmmc_config_t *)0)->mount_path))
+    if (config == NULL || !board_sd_path_valid(config->mount_point) ||
+            !board_sd_volume_allocation_unit_valid(config->allocation_unit_size))
     {
         return ESP_ERR_INVALID_ARG;
     }
@@ -226,12 +143,20 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
     {
         return ESP_ERR_NOT_SUPPORTED;
     }
+    board_sdmmc_config_t sd_config;
+    board_sdmmc_config_init(&sd_config);
+    if (config->max_files > 0)
+    {
+        sd_config.max_files = config->max_files;
+    }
     if (s_board.sd_card != NULL)
     {
         if (board_sdmmc_is_mounted(s_board.sd_card))
         {
-            return strcmp(config->mount_point,
-                          board_sdmmc_get_mount_path(s_board.sd_card)) == 0 ?
+            const char *path = board_sdmmc_get_mount_path(s_board.sd_card);
+            return strcmp(config->mount_point, path) == 0 &&
+                   sd_config.max_files == s_board.sd_max_files &&
+                   config->allocation_unit_size == s_board.sd_allocation_unit ?
                    ESP_OK : ESP_ERR_INVALID_STATE;
         }
         esp_err_t result = board_sdmmc_unmount(s_board.sd_card);
@@ -242,14 +167,16 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
         s_board.sd_card = NULL;
     }
 
-    board_sdmmc_config_t sd_config;
-    board_sdmmc_config_init(&sd_config);
-    (void)snprintf(sd_config.mount_path, sizeof(sd_config.mount_path), "%s",
-                   config->mount_point);
+    memcpy(sd_config.mount_path, config->mount_point, strlen(config->mount_point) + 1U);
     sd_config.format_if_mount_failed = config->format_if_mount_failed;
-    sd_config.max_files = config->max_files;
     sd_config.allocation_unit_size = config->allocation_unit_size;
-    return board_sdmmc_mount(&sd_config, &s_board.sd_card);
+    const esp_err_t result = board_sdmmc_mount(&sd_config, &s_board.sd_card);
+    if (result == ESP_OK)
+    {
+        s_board.sd_max_files = sd_config.max_files;
+        s_board.sd_allocation_unit = sd_config.allocation_unit_size;
+    }
+    return result;
 }
 
 static esp_err_t _sd_unmount(void)
@@ -278,13 +205,11 @@ static const char *_sd_get_mount_point(void)
 
 static esp_err_t _sd_format(const bsp_sd_config_t *config)
 {
-    if (s_board.sd_card == NULL)
+    if (!_sd_is_mounted())
     {
         return ESP_ERR_INVALID_STATE;
     }
-    if (config == NULL || config->mount_point == NULL ||
-            strlen(config->mount_point) >=
-            sizeof(((board_sdmmc_config_t *)0)->mount_path) ||
+    if (config == NULL || !board_sd_path_valid(config->mount_point) ||
             strcmp(config->mount_point, _sd_get_mount_point()) != 0)
     {
         return ESP_ERR_INVALID_ARG;
@@ -344,6 +269,7 @@ static bool _board_has_resources(void)
            s_board.display.port.panel_io != NULL ||
            s_board.display.port.touch != NULL ||
            s_board.display.port.touch_io != NULL ||
+           s_board.display.backlight_timer ||
            s_board.display.spi_bus_initialized;
 }
 
@@ -359,10 +285,13 @@ static esp_err_t _board_register_interfaces(void)
         return result;
     }
 
-    result = bsp_hal_register_input(&s_input_ops);
-    if (result != ESP_OK)
+    if ((s_board.capabilities & BSP_CAPABILITY_POWER) != 0U)
     {
-        return result;
+        result = bsp_hal_register_power(&s_power_ops);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
     }
 
     if ((s_board.capabilities & BSP_CAPABILITY_AUDIO) != 0U)
@@ -391,6 +320,45 @@ static esp_err_t _board_register_interfaces(void)
     return result;
 }
 
+static esp_err_t _board_optional_devices_init(void)
+{
+    esp_err_t result = board_init_stage_gate(BOARD_INIT_STAGE_POWER);
+    if (result == ESP_OK)
+    {
+        result = board_power_init(s_board.i2c_bus);
+    }
+    if (result == ESP_OK)
+    {
+        s_board.capabilities |= BSP_CAPABILITY_POWER;
+    }
+    else
+    {
+        LOG_W("power init failed: %s", esp_err_to_name(result));
+        result = board_power_deinit();
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+    }
+    result = board_init_stage_gate(BOARD_INIT_STAGE_AUDIO);
+    if (result == ESP_OK)
+    {
+        result = board_audio_init(s_board.i2c_bus);
+    }
+    if (result == ESP_OK)
+    {
+        s_board.audio_initialized = true;
+        s_board.capabilities |= BSP_CAPABILITY_AUDIO;
+    }
+    else
+    {
+        LOG_W("audio init failed: %s", esp_err_to_name(result));
+        result = board_audio_deinit();
+        s_board.audio_initialized = result != ESP_OK;
+    }
+    return result;
+}
+
 esp_err_t board_init(void)
 {
     if (s_board.initialized)
@@ -408,7 +376,7 @@ esp_err_t board_init(void)
 
     LOG_I("board init start");
     s_board.capabilities = BSP_CAPABILITY_NONE;
-    s_board.settings.brightness = 100U;
+    s_board.settings.brightness = UINT8_MAX;
 
     esp_err_t result = board_init_stage_gate(BOARD_INIT_STAGE_I2C);
     if (result == ESP_OK)
@@ -418,10 +386,6 @@ esp_err_t board_init(void)
     if (result == ESP_OK)
     {
         result = board_init_stage_gate(BOARD_INIT_STAGE_INPUT);
-    }
-    if (result == ESP_OK)
-    {
-        result = board_init_stage_gate(BOARD_INIT_STAGE_INPUT_TASK);
     }
     if (result == ESP_OK)
     {
@@ -439,45 +403,7 @@ esp_err_t board_init(void)
     if (result == ESP_OK)
     {
         s_board.capabilities |= BSP_CAPABILITY_DISPLAY | BSP_CAPABILITY_TOUCH;
-        result = board_init_stage_gate(BOARD_INIT_STAGE_POWER);
-    }
-    if (result == ESP_OK)
-    {
-        result = board_power_init(s_board.i2c_bus);
-    }
-    if (result == ESP_OK)
-    {
-        s_board.capabilities |= BSP_CAPABILITY_POWER;
-        result = bsp_hal_register_power(&s_power_ops);
-    }
-    else
-    {
-        /* A missing PMU must not take the panel/touch down; the app degrades
-         * its power UI when the capability is absent. */
-        LOG_W("power init failed: %s", esp_err_to_name(result));
-        (void)board_power_deinit();
-        result = ESP_OK;
-    }
-    if (result == ESP_OK)
-    {
-        result = board_init_stage_gate(BOARD_INIT_STAGE_AUDIO);
-    }
-    if (result == ESP_OK)
-    {
-        result = board_audio_init(s_board.i2c_bus);
-    }
-    if (result == ESP_OK)
-    {
-        s_board.audio_initialized = true;
-        s_board.capabilities |= BSP_CAPABILITY_AUDIO;
-    }
-    else
-    {
-        /* The panel and touch remain usable on an audio-codec fault. */
-        LOG_W("audio init failed: %s", esp_err_to_name(result));
-        (void)board_audio_deinit();
-        s_board.audio_initialized = false;
-        result = ESP_OK;
+        result = _board_optional_devices_init();
     }
 #if defined(MT_BOARD_HAS_SD)
     /* The SD slot is always wired on this board; the card itself is mounted
@@ -548,7 +474,8 @@ esp_err_t board_deinit(void)
     {
         first_error = result;
     }
-    if (s_board.i2c_bus != NULL)
+    if (s_board.i2c_bus != NULL && !board_power_has_resources() &&
+            !s_board.audio_initialized && s_board.display.port.touch_io == NULL)
     {
         result = i2c_del_master_bus(s_board.i2c_bus);
         if (first_error == ESP_OK && result != ESP_OK)

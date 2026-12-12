@@ -20,7 +20,6 @@ set(MT_BOARD_SOURCES
     board_display.c
     board_input.c
     board_power.c
-    board_audio.c
     board_sdmmc.c
 )
 set(MT_BOARD_PUBLIC_REQUIRES

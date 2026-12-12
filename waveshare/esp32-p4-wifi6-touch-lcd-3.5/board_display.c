@@ -30,7 +30,7 @@
 #define BOARD_LCD_LEDC_CHANNEL          (LEDC_CHANNEL_0)
 #define BOARD_LCD_LEDC_FREQ_HZ          (5000U)
 #define BOARD_LCD_LEDC_DUTY_MAX         (1023U)
-#define BOARD_BRIGHTNESS_DEFAULT        (100U)
+#define BOARD_BRIGHTNESS_DEFAULT        (UINT8_MAX)
 
 #define BOARD_LCD_MAX_TRANSFER_SZ       (BOARD_LCD_HOR_RES * \
                                           BOARD_LCD_SPI_MAX_TRANSFER_LINES * \
@@ -53,6 +53,11 @@ static esp_err_t _board_spi_bus_init(void)
 
 static esp_err_t _board_panel_init(board_context_t *board)
 {
+    esp_err_t result = board_init_stage_gate(BOARD_INIT_STAGE_LCD_IO);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
     const esp_lcd_panel_io_spi_config_t io_config =
     {
         .dc_gpio_num = BOARD_LCD_PIN_DC,
@@ -66,9 +71,9 @@ static esp_err_t _board_panel_init(board_context_t *board)
             .psram_dma_direct = BOARD_LCD_PSRAM_DMA_DIRECT,
         },
     };
-    esp_err_t result = esp_lcd_new_panel_io_spi(
-                           (esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_HOST,
-                           &io_config, &board->display.port.panel_io);
+    result = esp_lcd_new_panel_io_spi(
+                 (esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_HOST,
+                 &io_config, &board->display.port.panel_io);
     if (result != ESP_OK)
     {
         return result;
@@ -88,7 +93,17 @@ static esp_err_t _board_panel_init(board_context_t *board)
         return result;
     }
 
+    result = board_init_stage_gate(BOARD_INIT_STAGE_LCD_RESET);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
     result = esp_lcd_panel_reset(board->display.port.panel);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    result = board_init_stage_gate(BOARD_INIT_STAGE_LCD_INIT);
     if (result != ESP_OK)
     {
         return result;
@@ -111,7 +126,7 @@ static esp_err_t _board_panel_init(board_context_t *board)
     return esp_lcd_panel_disp_on_off(board->display.port.panel, false);
 }
 
-static esp_err_t _board_backlight_init(void)
+static esp_err_t _board_backlight_init(board_context_t *board)
 {
     const ledc_timer_config_t timer_config =
     {
@@ -127,40 +142,68 @@ static esp_err_t _board_backlight_init(void)
         return result;
     }
 
+    board->display.backlight_timer = true;
     const ledc_channel_config_t channel_config =
     {
         .gpio_num = BOARD_LCD_PIN_BL,
         .speed_mode = BOARD_LCD_LEDC_MODE,
         .channel = BOARD_LCD_LEDC_CHANNEL,
-        .intr_type = LEDC_INTR_DISABLE,
         .timer_sel = BOARD_LCD_LEDC_TIMER,
         .duty = 0,
         .hpoint = 0,
     };
-    return ledc_channel_config(&channel_config);
+    result = ledc_channel_config(&channel_config);
+    board->display.backlight_channel = result == ESP_OK;
+    return result;
 }
 
-static void _board_backlight_deinit(void)
+static esp_err_t _board_backlight_deinit(board_context_t *board)
 {
-    (void)ledc_stop(BOARD_LCD_LEDC_MODE, BOARD_LCD_LEDC_CHANNEL, 0);
+    if (!board->display.backlight_timer)
+    {
+        return ESP_OK;
+    }
+    esp_err_t result;
+    if (board->display.backlight_channel)
+    {
+        result = ledc_stop(BOARD_LCD_LEDC_MODE, BOARD_LCD_LEDC_CHANNEL, 0);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+        const ledc_channel_config_t channel =
+        {
+            .speed_mode = BOARD_LCD_LEDC_MODE,
+            .channel = BOARD_LCD_LEDC_CHANNEL,
+            .deconfigure = true,
+        };
+        result = ledc_channel_config(&channel);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+        board->display.backlight_channel = false;
+        board->display.brightness_applied = false;
+    }
     const ledc_timer_config_t timer_config =
     {
         .speed_mode = BOARD_LCD_LEDC_MODE,
         .timer_num = BOARD_LCD_LEDC_TIMER,
         .deconfigure = 1,
     };
-    (void)ledc_timer_pause(BOARD_LCD_LEDC_MODE, BOARD_LCD_LEDC_TIMER);
-    (void)ledc_timer_config(&timer_config);
+    result = ledc_timer_pause(BOARD_LCD_LEDC_MODE, BOARD_LCD_LEDC_TIMER);
+    if (result == ESP_OK)
+    {
+        result = ledc_timer_config(&timer_config);
+        board->display.backlight_timer = result != ESP_OK;
+    }
+    return result;
 }
 
 static esp_err_t _board_apply_brightness(board_context_t *board,
         uint8_t brightness)
 {
-    if (brightness > 100U)
-    {
-        brightness = 100U;
-    }
-    const uint32_t duty = (BOARD_LCD_LEDC_DUTY_MAX * brightness) / 100U;
+    const uint32_t duty = (BOARD_LCD_LEDC_DUTY_MAX * brightness + 127U) / UINT8_MAX;
     esp_err_t result = ledc_set_duty(BOARD_LCD_LEDC_MODE,
                                      BOARD_LCD_LEDC_CHANNEL, duty);
     if (result == ESP_OK)
@@ -178,11 +221,17 @@ static esp_err_t _board_apply_brightness(board_context_t *board,
 
 static esp_err_t _board_touch_init(board_context_t *board)
 {
+    esp_err_t result = board_init_stage_gate(BOARD_INIT_STAGE_TOUCH_IO);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
     esp_lcd_panel_io_i2c_config_t io_config =
         ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
     io_config.scl_speed_hz = BOARD_I2C_CLK_HZ;
-    esp_err_t result = esp_lcd_new_panel_io_i2c(board->i2c_bus, &io_config,
-        &board->display.port.touch_io);
+    io_config.transaction_timeout_ms = 20;
+    result = esp_lcd_new_panel_io_i2c(board->i2c_bus, &io_config,
+                                      &board->display.port.touch_io);
     if (result != ESP_OK)
     {
         return result;
@@ -214,31 +263,56 @@ static esp_err_t _board_touch_init(board_context_t *board)
     return gpio_intr_disable(BOARD_TOUCH_PIN_INT);
 }
 
-static void _board_display_clear(board_context_t *board)
+static esp_err_t _board_display_clear(board_context_t *board)
 {
+    esp_err_t result = _board_backlight_deinit(board);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
     if (board->display.port.touch != NULL)
     {
-        (void)esp_lcd_touch_del(board->display.port.touch);
+        result = esp_lcd_touch_del(board->display.port.touch);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
         board->display.port.touch = NULL;
     }
     if (board->display.port.touch_io != NULL)
     {
-        (void)esp_lcd_panel_io_del(board->display.port.touch_io);
+        result = esp_lcd_panel_io_del(board->display.port.touch_io);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
         board->display.port.touch_io = NULL;
     }
     if (board->display.port.panel != NULL)
     {
-        (void)esp_lcd_panel_del(board->display.port.panel);
+        result = esp_lcd_panel_del(board->display.port.panel);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
         board->display.port.panel = NULL;
     }
     if (board->display.port.panel_io != NULL)
     {
-        (void)esp_lcd_panel_io_del(board->display.port.panel_io);
+        result = esp_lcd_panel_io_del(board->display.port.panel_io);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
         board->display.port.panel_io = NULL;
     }
     if (board->display.spi_bus_initialized)
     {
-        (void)spi_bus_free(BOARD_LCD_SPI_HOST);
+        result = spi_bus_free(BOARD_LCD_SPI_HOST);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
         board->display.spi_bus_initialized = false;
     }
     board->display.panel_initialized = false;
@@ -248,6 +322,7 @@ static void _board_display_clear(board_context_t *board)
     board->display.touch_irq_enabled = false;
     board->display.touch_configured = false;
     board->display.power_phase = BOARD_DISPLAY_POWER_PHASE_OFF;
+    return ESP_OK;
 }
 
 esp_err_t board_display_init(board_context_t *board)
@@ -294,7 +369,7 @@ esp_err_t board_display_init(board_context_t *board)
     }
     if (result == ESP_OK)
     {
-        result = _board_backlight_init();
+        result = _board_backlight_init(board);
     }
     if (result == ESP_OK)
     {
@@ -306,7 +381,11 @@ esp_err_t board_display_init(board_context_t *board)
     }
     if (result != ESP_OK)
     {
-        board_display_deinit(board);
+        const esp_err_t cleanup = board_display_deinit(board);
+        if (cleanup != ESP_OK)
+        {
+            LOG_W("display rollback pending: %s", esp_err_to_name(cleanup));
+        }
         return result;
     }
 
@@ -328,9 +407,9 @@ esp_err_t board_display_deinit(board_context_t *board)
     {
         return ESP_ERR_INVALID_ARG;
     }
-    _board_backlight_deinit();
-    _board_display_clear(board);
-    return ESP_OK;
+    board->display.panel_initialized = false;
+    board->display.enabled = false;
+    return _board_display_clear(board);
 }
 
 esp_err_t board_display_set_brightness_impl(board_context_t *board,
@@ -394,6 +473,14 @@ esp_err_t board_display_set_enabled_impl(board_context_t *board, bool on)
             board->display.enabled = true;
             board->display.power_phase = BOARD_DISPLAY_POWER_PHASE_ENABLED;
         }
+        else
+        {
+            const esp_err_t rollback = board_display_set_enabled_impl(board, false);
+            if (rollback != ESP_OK)
+            {
+                LOG_W("display disable pending: %s", esp_err_to_name(rollback));
+            }
+        }
         return result;
     }
 
@@ -402,11 +489,10 @@ esp_err_t board_display_set_enabled_impl(board_context_t *board, bool on)
         esp_lcd_panel_disp_on_off(board->display.port.panel, false);
     const esp_err_t brightness_result = _board_apply_brightness(board, 0U);
 
-    board->display.scanout_on = false;
+    board->display.scanout_on = off_result != ESP_OK;
     board->display.enabled = false;
     board->display.touch_irq_enabled = touch_result != ESP_OK;
-    board->display.brightness_applied =
-        off_result != ESP_OK || brightness_result != ESP_OK;
+    board->display.brightness_applied = brightness_result != ESP_OK;
     if (touch_result == ESP_OK && off_result == ESP_OK &&
             brightness_result == ESP_OK)
     {

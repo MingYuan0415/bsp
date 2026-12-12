@@ -144,7 +144,7 @@ static esp_err_t _board_display_set_expander_level(board_context_t *board,
     esp_err_t result = ESP_FAIL;
     for (uint8_t attempt = 0; attempt < IO_EXPANDER_WRITE_ATTEMPTS; ++attempt)
     {
-        result = esp_io_expander_set_level(board->io_expander, pin, level);
+        result = board_tca9554_set_output_level(board->io_expander_device, pin, level);
         if (result == ESP_OK)
         {
             break;

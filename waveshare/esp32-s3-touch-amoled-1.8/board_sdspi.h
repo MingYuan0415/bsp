@@ -24,7 +24,7 @@ typedef struct board_sdspi_config
     gpio_num_t mosi_io_num;      /**< SD MOSI GPIO. */
     gpio_num_t miso_io_num;      /**< SD MISO GPIO. */
     gpio_num_t sclk_io_num;      /**< SD clock GPIO. */
-    uint8_t cs_pin_mask;         /**< TCA pin mask for SD CS (active low). */
+    uint8_t cs_pin_mask;         /**< EXIO7 only, active low. */
     uint32_t max_freq_khz;       /**< Card clock, normally 20 MHz. */
     char mount_path[64];         /**< VFS mount path, normally /sdcard. */
     bool format_if_mount_failed; /**< Formatting is disabled by default. */
@@ -62,7 +62,7 @@ esp_err_t board_sdspi_unmount(board_sdspi_t *device);
 /** @brief Return whether the instance currently owns a mounted card. */
 bool board_sdspi_is_mounted(const board_sdspi_t *device);
 
-/** @brief Return the configured VFS path, or NULL for an invalid instance. */
+/** @brief Return the active VFS path, or NULL when unmounted. */
 const char *board_sdspi_get_mount_path(const board_sdspi_t *device);
 
 /**

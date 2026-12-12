@@ -20,6 +20,9 @@ the root project configures and initializes.
 - `include/bsp_audio.h`: board-level control API for the ES8311/NS4150B audio
   path.
 - `src/`: board-agnostic transactional HAL registry.
+- `waveshare/common/` holds the shared input task, debounce logic, audio stream,
+  power lifecycle, AXP2101 and FAT volume code. The backends own wiring,
+  rail profiles, IRQ routing and storage transports.
 - `waveshare/esp32-s3-touch-amoled-1.8/`: board pins, driver wrappers and
   resource init/rollback implementation.
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`: ESP32-P4 pins, ST7796 SPI display,
@@ -28,8 +31,8 @@ the root project configures and initializes.
   registry (source URL, revision, retrieval date, scope and redistribution
   state). PDFs are `link-only` by default; legally obtained local copies live
   under `docs-local/`, which is ignored by Git.
-- `tests/host/`: display, PMU, RTC, IMU, audio and SDSPI focused tests that
-  need no hardware.
+- `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI and SDMMC tests.
+- `tests/device/` contains an optional standalone benchmark for both boards.
 - `XPowersLib/src/`: pinned snapshot of the third-party PMU library.
 
 ## Integration and Configuration
@@ -80,10 +83,15 @@ project value, not a rate guaranteed by SH8601A preliminary Table 14; the
 existing 80 MHz comparison showed insufficient benefit. Under ESP-IDF 6.1,
 enabling non-TE Direct DMA has been observed to cause a blue line at the top and
 GUI freeze, so no production or experimental entry point is kept. The P4
-backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer and
-DMA limit, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
+backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer request and
+20-line HAL DMA bound, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
 vendor reference clock and must be verified on hardware before enabling PSRAM
 Direct DMA.
+
+Line counts describe the requested SPI transfer size and the HAL contract.
+IDF 6.1 rounds the bus transaction limit to DMA descriptor boundaries. Read
+`spi_bus_get_max_transaction_len()` for the actual limit when budgeting
+internal bounce buffers. A P4 request of 12,800 B gives 16,368 B.
 
 ## ESP32-P4 board
 
@@ -92,10 +100,10 @@ and AXP2101 power telemetry:
 
 | Function | Wiring and behavior | HAL/API |
 | --- | --- | --- |
-| ST7796 | 320 x 480 RGB565 over SPI2 at 80 MHz; MOSI GPIO20, SCLK GPIO21, CS GPIO23, DC GPIO26, RST GPIO27, backlight GPIO28 (LEDC, 10-bit/5 kHz). The panel is initialized hidden and shown by the first `resume_commit`. The panel IO splits a strip into 20-row DMA chunks with queue depth 2 | `BSP_CAPABILITY_DISPLAY`; `bsp_display_port_t.transport` exports SPI, 80 MHz, 1 data line, 20-line transfer/DMA limits and queue 2 |
-| FT6336 | I2C SCL GPIO8 / SDA GPIO7 at 400 kHz, reset GPIO29, interrupt GPIO50; the interrupt stays disabled until the first visible frame | `BSP_CAPABILITY_TOUCH`; `bsp_display_get_port()->touch` |
-| Keys | HOME on GPIO35 and POWER on GPIO49, both active low; 20 ms sampling, 3-sample debounce, 1 s long press | `BSP_CAPABILITY_INPUT`; `bsp_hal_get_input()` |
-| AXP2101 | I2C address `0x34` on SCL8/SDA7 at 400 kHz. The boot rails already power the SoC, C6 and panel, so the board profile leaves the rail table untouched and only configures the charger (50/200/25 mA, 4.1 V), battery detection, fuel gauge and the IRQ mask. The AXP IRQ is not routed to the P4; status bits are polled over I2C | `BSP_CAPABILITY_POWER`; `bsp_hal_get_power()`; `board_power_get_info()` / `board_power_poll_irq()` |
+| ST7796 | 320 x 480 RGB565 over SPI2 at 80 MHz; MOSI GPIO20, SCLK GPIO21, CS GPIO23, DC GPIO26, RST GPIO27, backlight GPIO28 (LEDC, 5 kHz, brightness 0–255 mapped to duty 0–1023). The panel is initialized hidden and shown by the first `resume_commit`. SPI requests 20 rows at queue depth 2 | `BSP_CAPABILITY_DISPLAY`; `bsp_display_port_t.transport` exports SPI, 80 MHz, 1 data line, 20-line transfer/DMA limits and queue 2 |
+| FT6336 | I2C SCL GPIO8 / SDA GPIO7 at 400 kHz, 20 ms transaction timeout, reset GPIO29, interrupt GPIO50; the interrupt stays disabled until the first visible frame | `BSP_CAPABILITY_TOUCH`; `bsp_display_get_port()->touch` |
+| Keys | HOME on GPIO35 is active low. T2 inverts K1, so POWER on GPIO49 is active high with the external R29 pull-up; 20 ms sampling, 3-sample debounce, 1 s long press | `BSP_CAPABILITY_INPUT`; `bsp_hal_get_input()` |
+| AXP2101 | I2C address `0x34` on SCL8/SDA7 at 200 kHz. The boot rails already power the SoC, C6 and panel, so the board profile leaves the rail table untouched and only configures the charger (50/200/25 mA, 4.1 V), battery detection, fuel gauge and the IRQ mask. The AXP IRQ is not routed to the P4; status bits are polled over I2C | `BSP_CAPABILITY_POWER`; `bsp_hal_get_power()`; `board_power_get_info()` / `board_power_poll_irq()` |
 | ES8311 | I2S0 with MCLK GPIO13, SCLK GPIO12, DOUT GPIO9, LRCK GPIO10, DIN GPIO11; ES8311 on the shared I2C, PA enable on GPIO53 (NS4150B), 36 dB capture PGA. 16 kHz/16-bit stereo by default; the codec is shared through `esp_codec_dev` | `BSP_CAPABILITY_AUDIO`; `bsp_hal_get_audio()` |
 | SDMMC | Slot 0, 4-bit, 20 MHz default (`max_freq_khz` up to 40 MHz); CLK GPIO43, CMD GPIO44, D0-D3 GPIO39-42; IO powered by the on-chip LDO4; no card-detect pin, the storage service mounts on demand. FATFS through VFS, formatting is opt-in | `BSP_CAPABILITY_SD`; `bsp_hal_get_sd()` |
 | Wake | GPIO35/49 are not RTC-capable and the P4 has no GPIO light-sleep wake source. `board_get_wakeup_descriptor()` reports no source, so `app_runtime` skips `system_pm_init` and keeps the app-manager screen-off path | `bsp_get_wakeup_descriptor()` |
@@ -117,16 +125,16 @@ target or by manifest rule; `REQUIRES`/`PRIV_REQUIRES` must not be changed
 through `CONFIG_BOARD_TYPE_*`. An unregistered target must stop configuration
 and must not fall back to this board's backend.
 
-## Hardware Adaptation
+## ESP32-S3 board
 
 | Function | Current wiring and behavior | HAL/API |
 | --- | --- | --- |
-| QMI8658C | I2C address `0x6b`; EXIO6 is INT1, polled in task context; requests 100 Hz, +/-4 g, +/-64 dps by default | `BSP_CAPABILITY_IMU`, `bsp_hal_get_imu()`; `configure`, `read`, `set_enabled`, `get_interrupt_level` |
+| QMI8658C | I2C address `0x6b`; EXIO6 is INT1, polled in task context. One 20-byte burst reads status through gyro data; requests 100 Hz, +/-4 g, +/-64 dps by default | `BSP_CAPABILITY_IMU`, `bsp_hal_get_imu()`; `configure`, `read`, `set_enabled`, `get_interrupt_level` |
 | ES8311/NS4150B | ES8311 is configured over the shared I2C and the I2S link is full-duplex; NS4150B is powered from 3.3 V, the 150 kOhm input resistor corresponds to 6.02 dB gain, and GPIO46 controls the PA. The PA pin is owned only by the BSP: the ES8311 configuration uses `pa_pin` of -1, otherwise the codec would re-run `gpio_config()` on the same pin during `ES_PA_SETUP` | `BSP_CAPABILITY_AUDIO`, `bsp_hal_get_audio()` and `bsp_audio_*`; supports configuration, start/stop, read/write, volume, mute and PA |
-| SD | SDSPI uses SPI3, MOSI/MISO/CLK are GPIO1/3/2, EXIO7 acts as the active-low CS through the GPIO wrapper, default 20 MHz | `BSP_CAPABILITY_SD`, `bsp_hal_get_sd()`; mount/unmount and mount-state query |
-| AXP2101 | EXIO5 is the active-low IRQ; polling reads and clears the latched status | `BSP_CAPABILITY_POWER`, `bsp_hal_get_power()`; `get_info` and `poll_irq` |
-| PCF85063 | EXIO3 is the active-low RTC_INT; supports repeating calendar alarms, pending query and clear | `BSP_CAPABILITY_RTC`, `bsp_hal_get_rtc()`; `alarm_configure/disable/get_status/clear/poll_interrupt` |
-| AMOLED TE | The panel TE is wired to GPIO13, but no valid edges have been detected on hardware so far, so the board profile keeps it disabled. With TE off the BSP limits a single SPI DMA chunk to 5 lines (3,680 B) and the transfer queue to depth 1, which caps the internal DMA bounce buffer at 3,680 B; PSRAM direct DMA is not enabled without TE. Draw-buffer sizing and the render strip policy belong to the display adapter consumer | `bsp_display_port_t.transport` exports QSPI, 40 MHz, 4 data lines, 16 bpp, transfer and DMA line counts; `te` exports only the sync state, GPIO and edge |
+| SD | SDSPI uses SPI3, MOSI/MISO/CLK are GPIO1/3/2, EXIO7 acts as the active-low CS through a single-pin GPIO wrapper, default 20 MHz | `BSP_CAPABILITY_SD`, `bsp_hal_get_sd()`; mount/unmount and mount-state query |
+| AXP2101 | EXIO5 is the active-low IRQ; polling acknowledges the sampled bits | `BSP_CAPABILITY_POWER`, `bsp_hal_get_power()`; `get_info` and `poll_irq` |
+| PCF85063 | EXIO3 is the active-low RTC_INT; probe preserves STOP, test and hour mode. UTC writes verify calendar bytes while stopped before restarting. Repeating alarms support query and clear | `BSP_CAPABILITY_RTC`, `bsp_hal_get_rtc()`; `alarm_configure/disable/get_status/clear/poll_interrupt` |
+| AMOLED TE | The panel TE is wired to GPIO13, but no valid edges have been detected on hardware so far, so the board profile keeps it disabled. SPI requests 5 lines (3,680 B) at queue depth 1 with PSRAM direct DMA off. Draw-buffer sizing and the render strip policy belong to the display adapter consumer | `bsp_display_port_t.transport` exports QSPI, 40 MHz, 4 data lines, 16 bpp, transfer and DMA line counts; `te` exports only the sync state, GPIO and edge |
 
 The default AXP2101 profile matches the schematic: DCDC1/2/3/4 at
 3.3/0.9/1.2/1.8 V with DCDC5 off; ALDO1/2/3/4 at 3.3/3.3/3.0/1.8 V; BLDO1/2 at
@@ -135,31 +143,62 @@ precharge, 200 mA constant current, 25 mA termination and a 4.1 V target, with
 battery detection, Gauge, main-battery charging and battery/VBUS/power-key/
 charge-status IRQs enabled.
 
+## Shared device behavior
+
+The input worker blocks after acknowledging sleep and suppresses keys held
+across startup or resume until release. S3 retries failed POWER reads after
+1 s while HOME keeps polling every 20 ms. A gap cancels the press until three
+released samples. Only an outstanding DOWN receives UP, with no new CLICK or
+LONG_PRESS. Resume resets the retry delay and restarts the three-sample
+release check for an interrupted press. Each handler registration receives
+UP, CLICK and LONG_PRESS only for keys whose DOWN it received. Unregistering
+discards ownership even when the same handler and context register again.
+
+On S3, TCA9554 direction and output
+updates share a device mutex. After a write error the next update reads both
+registers back. The CS wrapper maps its single pin to EXIO7.
+
+PCF85063 checks the calendar and clock mode under the same lock before arming
+an alarm. STOP, OS, test mode, 12-hour mode and invalid dates prevent arming
+without changing the alarm. Status, disable and clear remain available.
+
+AXP2101 telemetry uses two reads plus a percentage read when applicable.
+IRQ polling locks the device across the snapshot and write-one-to-clear
+acknowledgement. Unconfirmed events remain pending for the next poll.
+
 SD `/sdcard`, at most 5 files and a 16 KiB allocation unit are passed in by the
 root runtime product configuration. Normal init/start never requests a format;
 only an explicit, generation-matched recovery initiated by the upper layer may
 rebuild the partition and format after `FR_NO_FILESYSTEM` / `FR_INT_ERR`.
-Recovery on a healthy mount does not erase files. The BSP owns the card, SDSPI
-device, diskio, FatFs, VFS, SPI bus and virtual CS itself and does not call the
-SDK's combined sdcard mount/unmount/format helpers. Active formatting uses
+Recovery on a healthy mount does not erase files.
+
+Both boards accept absolute mount paths of 2–13 bytes with no trailing slash.
+IDF 6.1 FatFs truncates longer lookup keys. A repeated mount must match the
+path, effective file limit and allocation unit. The recovery flag only applies
+to a new mount. While unmounted or awaiting cleanup, the path is NULL and a
+capacity query with valid outputs returns ESP_ERR_INVALID_STATE.
+
+Both boards share diskio, FatFs and VFS ownership. S3 owns the SPI bus,
+SDSPI device and virtual CS. P4 releases SDMMC slot 0, DAT3 and LDO4,
+leaving the Hosted transport on slot 1 intact. If slot creation fails, P4
+releases only a newly created, still empty controller. A failed slot removal
+leaves slot ownership uncertain. On retry a nonempty host is queried for
+slot 0 specifically. An inconclusive query retains DAT3 and LDO4. The runtime
+serializes Hosted and SD lifecycle changes. Active formatting uses
 `f_mount(NULL)` → `f_mkfs()` → `f_mount()` → capacity re-check; a recovery
 rebuild additionally calls `f_fdisk()` first. Formatting is reported successful
 only when the remount succeeds and the capacity is readable and non-zero.
-Failure clears mounted immediately; every failure stage retains the actual
-resource markers, and `board_sdspi_unmount()` retries from the incomplete stage
-without releasing completed stages twice. The raw VFS route is removed first,
-and on failure the full FATFS context is retained; the SDK FATFS context is then
-destroyed (its internal duplicate unregister returning INVALID_STATE means the
-route is already removed), preventing the VFS callback from retaining a
-dangling pointer or double-freeing.
+Format or unmount failure clears the mounted state. Cleanup retries resume
+at outstanding resources. IDF 6.1 consumes the FAT context when unregistering
+its VFS path, so the volume releases that registration once.
 
 ## HAL Usage Constraints
 
 Call `bsp_init()` first, then query capabilities through
 `bsp_get_capabilities()`. Display, touch and input are required for successful
 initialization; a failed RTC, PMU, IMU or audio initialization does not prevent
-the BSP from becoming ready, and the SD capability means the wiring and
-expander are available, so consumers must still handle a missing card or a
+the BSP from becoming ready, and the SD capability means the board supports
+the storage transport, so consumers must still handle a missing card or a
 failed mount. Check the matching capability bit and `is_available()` before
 using optional features, and call `bsp_deinit()` only after every consumer has
 stopped.
@@ -202,8 +241,9 @@ ctest --test-dir /tmp/bsp-host --output-on-failure
 
 The suite covers the fixed display transport profile, display state/sleep, the
 AXP2101 callback and default profile, QMI8658C conversion and EXIO6 polling,
-PCF85063 alarms and EXIO3, ES8311 format/lifecycle, and SDSPI virtual CS with
-failure-cleanup retry. Its own tests do not exercise the display adapter of a
+PCF85063 alarms and EXIO3, ES8311 format/lifecycle, TCA9554 concurrent updates, P4 PWM and rollback,
+input sampling gaps and task handshakes, alarm restoration, and fault injection
+for SDSPI and SDMMC mount, format and cleanup. Its own tests do not exercise the display adapter of a
 consuming component; that adapter's suite is responsible for the TE-off partial
 path and the transport descriptor mapping it consumes.
 
@@ -214,6 +254,49 @@ record/playback, sample format, volume/mute and PA; SD requires checking card
 insertion, read/write, unmount and failure retry; RTC/PMU/low power requires
 checking alarm/IRQ clearing, battery/VBUS telemetry, charge parameters and
 GPIO0 active-low wake.
+
+## Standalone board benchmark
+
+In a disposable project copy, add `esp_driver_spi esp_driver_i2s esp_driver_i2c
+esp_driver_gpio sdmmc` to `main/CMakeLists.txt` under `PRIV_REQUIRES` and append
+`include("${PROJECT_DIR}/layers/bsp/tests/device/bench.cmake")` at the end.
+With the board and product configured, run the following in that copy.
+
+```sh
+idf.py -DBENCH_BASE_ONLY=ON -DBENCH_SECONDS=120 -DBENCH_TEST_CARD=OFF reconfigure
+python3 tools/agent/mt.py build idf
+```
+
+This image replaces application startup. It measures 1,000 input pause/resume
+pairs, I2S allocation, four DMA profiles, 16 audio restarts, 100 display
+cycles, DMA heap and fenced full-screen
+transfers from PSRAM. Run 0 warms up for 30 s. Runs 1–3 report microseconds,
+with PMU reads timed separately every tenth frame. These timings exclude UI
+rendering. `BENCH_BASE_ONLY=OFF` sweeps SPI requests and queue depths. The last
+profile also sets the PMU to 400 kHz. Cache options persist across builds.
+
+On S3 the first profile also logs the wake descriptor and requests 201 IMU
+samples at 10 ms intervals. The sensor timestamp, ready flags and EXIO6
+levels help distinguish bus errors from repeated data. If the RTC calendar
+is valid and the alarm and EXIO3 are idle, the test programs a seconds alarm,
+checks the pin and pending flag, then disables the alarm, restores the five
+saved match bytes and verifies the idle state. Failed restoration stops the
+sweep after three attempts and logs the saved bytes. If all matches were
+disabled, the test checks again after the display runs. An existing pending
+alarm is left untouched. The test never writes the calendar. Input pauses
+exercise the task handshake only.
+
+`BENCH_TEST_CARD=ON` is for an authorized dedicated card with at least 2 MiB
+free. The test exclusively creates `/sdcard/MTBENCH.TMP`, writes and verifies
+512 KiB per block-size trial, and removes its file. It repeats during warm-up.
+An existing file stops card testing. With the base profile only, P4 repeats
+card transfers with the Hosted C6 link active after the display runs.
+Formatting and failure injection run only on the host.
+
+Each check reports PASS, FAIL or SKIP. The sweep keeps cumulative counts
+across profiles. A failed check produces `sweep failed` even if cleanup or a
+later check succeeds. Inspect skipped checks separately. After the sweep,
+restore the regular product image and verify its boot identity.
 
 ## Third-Party Code
 

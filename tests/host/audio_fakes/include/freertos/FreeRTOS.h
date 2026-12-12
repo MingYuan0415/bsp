@@ -8,6 +8,6 @@ typedef int BaseType_t;
 
 #define pdTRUE             1
 #define portMAX_DELAY      UINT32_MAX
-#define configTICK_RATE_HZ 1000U
+#define configTICK_RATE_HZ 100U
 
 #endif /* __AUDIO_FAKE_FREERTOS_H__ */

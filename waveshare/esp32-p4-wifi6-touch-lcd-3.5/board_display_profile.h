@@ -5,9 +5,9 @@
  * Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 panel transport profile.
  *
  * The 3.5-inch IPS panel is driven by an ST7796 over 4-wire SPI. 80 MHz is the
- * vendor reference clock; the SPI panel IO splits each LVGL strip into
- * BOARD_LCD_SPI_MAX_TRANSFER_LINES rows so a bounce buffer stays small. TE is
- * not wired and PSRAM Direct DMA is enabled only after hardware validation.
+ * vendor reference clock. The bus request is in rows. IDF rounds the actual
+ * transaction limit up to a DMA descriptor boundary. TE is unwired and
+ * PSRAM Direct DMA is disabled.
  */
 #define BOARD_LCD_HOR_RES                   (320U)
 #define BOARD_LCD_VER_RES                   (480U)

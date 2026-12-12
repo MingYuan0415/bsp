@@ -17,7 +17,11 @@ endif()
 set(BOARD_SOURCES
     "src/bsp_hal.c"
     "${BOARD_COMMON_PATH}/mt_axp2101.cpp"
+    "${BOARD_COMMON_PATH}/board_sd_volume.c"
     "${BOARD_COMMON_PATH}/board_audio_format.c"
+    "${BOARD_COMMON_PATH}/board_audio.c"
+    "${BOARD_COMMON_PATH}/board_input_common.c"
+    "${BOARD_COMMON_PATH}/board_power_common.c"
     "${XPOWERSLIB_ROOT}/src/XPowersLibInterface.cpp"
 )
 foreach(board_source IN LISTS MT_BOARD_SOURCES)

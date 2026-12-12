@@ -98,6 +98,7 @@ static board_context_t _make_active_board(void)
 {
     board_context_t board = {0};
     board.io_expander = TEST_HANDLE(1);
+    board.io_expander_device = TEST_HANDLE(1);
     board.display.port.panel = TEST_HANDLE(2);
     board.display.port.panel_io = TEST_HANDLE(3);
     board.display.port.touch_io = TEST_HANDLE(4);
@@ -131,6 +132,7 @@ static board_context_t _make_suspended_board(void)
 {
     board_context_t board = {0};
     board.io_expander = TEST_HANDLE(1);
+    board.io_expander_device = TEST_HANDLE(1);
     board.display.port.panel = TEST_HANDLE(2);
     board.display.port.panel_io = TEST_HANDLE(3);
     board.display.port.touch_io = TEST_HANDLE(4);
@@ -279,8 +281,8 @@ int gpio_intr_enable(gpio_num_t gpio_num)
     return s_mock.gpio_enable_result;
 }
 
-esp_err_t esp_io_expander_set_level(esp_io_expander_handle_t handle,
-                                    uint32_t pin, uint8_t level)
+esp_err_t board_tca9554_set_output_level(board_tca9554_t *handle,
+        uint8_t pin, uint8_t level)
 {
     assert(handle == TEST_HANDLE(1));
     if (pin == BOARD_EXIO_PIN_TOUCH_RESET)
@@ -554,6 +556,7 @@ static void _test_init_uses_board_transport_profile(void)
     {
         .i2c_bus = TEST_HANDLE(6),
         .io_expander = TEST_HANDLE(1),
+        .io_expander_device = TEST_HANDLE(1),
         .settings = { .brightness = 0xA5U, },
     };
 

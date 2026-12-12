@@ -1,6 +1,7 @@
 #include "board_tca9554.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,6 +36,7 @@ struct fake_semaphore
 {
     bool created;
     bool locked;
+    pthread_mutex_t mutex;
     bool deleted;
 };
 
@@ -55,6 +57,8 @@ typedef struct test_state
     size_t transfer_result_index;
     test_transaction_t transactions[TEST_TRANSACTION_CAPACITY];
     size_t transaction_count;
+    uint8_t regs[4];
+    bool stress;
     uint16_t device_address;
     uint32_t clock_hz;
     unsigned int delay_calls;
@@ -128,6 +132,12 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
 {
     assert(device == &s_test.device && data != NULL);
     assert(size == 2U && timeout_ms == TEST_I2C_TIMEOUT_MS);
+    assert(s_test.semaphore.locked);
+    s_test.regs[data[0]] = data[1]; /* A lost ACK can follow a successful write. */
+    if (s_test.stress)
+    {
+        return ESP_OK;
+    }
     assert(s_test.transaction_count < TEST_TRANSACTION_CAPACITY);
     s_test.transactions[s_test.transaction_count++] = (test_transaction_t)
     {
@@ -152,13 +162,15 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
     assert(device == &s_test.device && write_data != NULL);
     assert(write_size == 1U && read_data != NULL && read_size == 1U);
     assert(timeout_ms == TEST_I2C_TIMEOUT_MS);
-    *read_data = 0U;
+    assert(s_test.semaphore.locked);
+    *read_data = s_test.regs[write_data[0]];
     return ESP_OK;
 }
 
 SemaphoreHandle_t xSemaphoreCreateMutex(void)
 {
     assert(!s_test.semaphore.created);
+    assert(pthread_mutex_init(&s_test.semaphore.mutex, NULL) == 0);
     s_test.semaphore.created = true;
     return &s_test.semaphore;
 }
@@ -166,6 +178,7 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void)
 BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t ticks)
 {
     assert(semaphore == &s_test.semaphore && semaphore->created);
+    assert(pthread_mutex_lock(&semaphore->mutex) == 0);
     assert(!semaphore->locked && ticks == portMAX_DELAY);
     semaphore->locked = true;
     return pdTRUE;
@@ -176,6 +189,7 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
     assert(semaphore == &s_test.semaphore && semaphore->created);
     assert(semaphore->locked);
     semaphore->locked = false;
+    assert(pthread_mutex_unlock(&semaphore->mutex) == 0);
     return pdTRUE;
 }
 
@@ -183,6 +197,7 @@ void vSemaphoreDelete(SemaphoreHandle_t semaphore)
 {
     assert(semaphore == &s_test.semaphore && semaphore->created);
     assert(!semaphore->locked);
+    assert(pthread_mutex_destroy(&semaphore->mutex) == 0);
     semaphore->created = false;
     semaphore->deleted = true;
 }
@@ -343,8 +358,52 @@ static void _test_cleanup_failure_preserves_partial_handle(void)
     assert(s_test.device.removed && s_test.semaphore.deleted);
 }
 
+static void *_toggle_cs(void *context)
+{
+    esp_io_expander_handle_t cs = board_tca9554_get_sd_cs(context);
+    for (int i = 0; i < 10000; ++i)
+    {
+        assert(cs->write_output_reg(cs, i % 2) == ESP_OK);
+    }
+    return NULL;
+}
+
+static void _test_shared_output(void)
+{
+    _test_reset();
+    struct fake_i2c_bus bus = {.valid = true};
+    board_tca9554_t *device = _test_create(&bus);
+    assert(board_tca9554_configure_outputs(device, 0x82, 0x82) == ESP_OK);
+    esp_io_expander_handle_t cs = board_tca9554_get_sd_cs(device);
+    assert(cs->config.io_count == 1);
+    uint32_t old = 0;
+    assert(cs->read_output_reg(cs, &old) == ESP_OK && old == 1);
+    assert(board_tca9554_set_output_level(device, 2, 0) == ESP_OK);
+    assert(cs->write_output_reg(cs, old & ~1U) == ESP_OK);
+    assert(s_test.regs[TEST_REG_OUTPUT] == 0x7D);
+    assert(cs->write_direction_reg(cs, 1) == ESP_OK);
+    assert(board_tca9554_set_output_level(device, 0x80, 1) == ESP_ERR_INVALID_STATE);
+    assert(board_tca9554_configure_outputs(device, 0x80, 0x80) == ESP_OK);
+    assert(s_test.regs[TEST_REG_OUTPUT] == 0xFD && s_test.regs[TEST_REG_DIRECTION] == 0x7D);
+    _test_queue_transfer_result(ESP_ERR_TIMEOUT);
+    assert(cs->write_output_reg(cs, 0) == ESP_ERR_TIMEOUT);
+    assert(board_tca9554_set_output_level(device, 2, 1) == ESP_OK);
+    assert(s_test.regs[TEST_REG_OUTPUT] == 0x7F);
+    s_test.stress = true;
+    pthread_t writer;
+    assert(pthread_create(&writer, NULL, _toggle_cs, device) == 0);
+    for (int i = 0; i < 10000; ++i)
+    {
+        assert(board_tca9554_set_output_level(device, 2, (i + 1) % 2) == ESP_OK);
+    }
+    assert(pthread_join(writer, NULL) == 0);
+    assert(s_test.regs[TEST_REG_OUTPUT] == 0xFD);
+    assert(board_tca9554_destroy(device) == ESP_OK);
+}
+
 int main(void)
 {
+    _test_shared_output();
     _test_successful_create_writes_safe_defaults();
     _test_direction_nack_retries_full_reset();
     _test_output_nack_retries_full_reset();

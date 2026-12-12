@@ -41,7 +41,7 @@ esp_err_t board_tca9554_create(i2c_master_bus_handle_t i2c_bus,
 esp_err_t board_tca9554_destroy(board_tca9554_t *device);
 
 /**
- * @brief Return the ESP I/O-expander base handle.
+ * @brief Return the input-only ESP I/O-expander handle.
  *
  * @param device is the TCA9554 instance.
  *
@@ -49,6 +49,13 @@ esp_err_t board_tca9554_destroy(board_tca9554_t *device);
  */
 esp_io_expander_handle_t board_tca9554_get_expander(
     board_tca9554_t *device);
+
+/** @brief Return the single-pin EXIO7 view used by SDSPI. */
+esp_io_expander_handle_t board_tca9554_get_sd_cs(board_tca9554_t *device);
+
+/** @brief Preload masked levels before enabling output drivers. */
+esp_err_t board_tca9554_configure_outputs(board_tca9554_t *device,
+        uint8_t mask, uint8_t levels);
 
 /**
  * @brief Read the current TCA9554 input register.

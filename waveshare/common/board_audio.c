@@ -10,18 +10,13 @@
 #include "freertos/semphr.h"
 
 #include "board_audio.h"
+#include "board_audio_pins.h"
 #include "board_audio_format.h"
 
 #define DBG_TAG "board_audio"
 #include "mt_log.h"
 
 #define BOARD_AUDIO_I2S_PORT (0)
-#define BOARD_AUDIO_I2S_MCLK_GPIO (GPIO_NUM_13)
-#define BOARD_AUDIO_I2S_BCLK_GPIO (GPIO_NUM_12)
-#define BOARD_AUDIO_I2S_LRCK_GPIO (GPIO_NUM_10)
-#define BOARD_AUDIO_I2S_DOUT_GPIO (GPIO_NUM_9)
-#define BOARD_AUDIO_I2S_DIN_GPIO (GPIO_NUM_11)
-#define BOARD_AUDIO_PA_GPIO (GPIO_NUM_53)
 /*
  * ES8311 capture PGA, in its 6 dB steps.
  *
@@ -63,6 +58,7 @@ typedef struct board_audio_context
     bool started;
     bool codec_close_required;
     bool pa_shutdown_pending;
+    bool pa_pin_configured;
 } board_audio_context_t;
 
 static board_audio_context_t s_audio;
@@ -70,25 +66,6 @@ static board_audio_context_t s_audio;
 static esp_err_t _codec_error(int result)
 {
     return result == ESP_CODEC_DEV_OK ? ESP_OK : (esp_err_t)result;
-}
-
-static TickType_t _timeout_to_ticks(uint32_t timeout_ms)
-{
-    if (timeout_ms == UINT32_MAX)
-    {
-        return portMAX_DELAY;
-    }
-
-    uint64_t ticks = ((uint64_t)timeout_ms * configTICK_RATE_HZ + 999U) / 1000U;
-    if (ticks == 0U && timeout_ms != 0U)
-    {
-        ticks = 1U;
-    }
-    if (ticks >= (uint64_t)portMAX_DELAY)
-    {
-        return portMAX_DELAY - 1U;
-    }
-    return (TickType_t)ticks;
 }
 
 static esp_err_t _lock_audio(void)
@@ -234,7 +211,12 @@ static esp_err_t _set_pa_level(bool enabled)
 static esp_err_t _configure_pa_gpio(void)
 {
 #if BOARD_AUDIO_PA_GPIO >= 0
-    s_audio.pa_shutdown_pending = true;
+    /* Keep the dedicated PA output driven inactive between lifecycles. A GPIO
+     * reset would enable the default pull-up on this active-high amplifier. */
+    if (s_audio.pa_pin_configured)
+    {
+        return _set_pa_level(false);
+    }
     const gpio_config_t config =
     {
         .pin_bit_mask = (1ULL << BOARD_AUDIO_PA_GPIO),
@@ -248,6 +230,7 @@ static esp_err_t _configure_pa_gpio(void)
     {
         return result;
     }
+    s_audio.pa_pin_configured = true;
     return _set_pa_level(false);
 #else
     s_audio.pa_shutdown_pending = false;
@@ -380,7 +363,7 @@ static esp_err_t _create_codec_locked(void)
         /* The BSP owns the PA pin. Handing the same pin to the codec as well
          * made two owners call gpio_config()/gpio_set_level() on it: the board
          * configured it at audio init, then es8311's ES_PA_SETUP reconfigured
-         * it mid-stream, which logged "conflict found for GPIO[53]" and left
+         * it mid-stream, which logged a GPIO conflict and left
          * the amplifier state dependent on codec enable order. */
         .pa_pin = -1,
         .pa_reverted = BOARD_AUDIO_CODEC_PA_REVERTED,
@@ -934,7 +917,7 @@ esp_err_t bsp_audio_write(void *data, size_t bytes, size_t *written,
 
     size_t actual = 0U;
     result = i2s_channel_write(channel, data, bytes, &actual,
-                               _timeout_to_ticks(timeout_ms));
+                               timeout_ms);
     if (written != NULL)
     {
         *written = actual;
@@ -978,7 +961,7 @@ esp_err_t bsp_audio_read(void *data, size_t bytes, size_t *read,
 
     size_t actual = 0U;
     result = i2s_channel_read(channel, data, bytes, &actual,
-                              _timeout_to_ticks(timeout_ms));
+                              timeout_ms);
     if (read != NULL)
     {
         *read = actual;

@@ -98,8 +98,8 @@ esp_err_t i2s_channel_get_info(i2s_chan_handle_t channel,
 esp_err_t i2s_channel_disable(i2s_chan_handle_t channel);
 esp_err_t i2s_del_channel(i2s_chan_handle_t channel);
 esp_err_t i2s_channel_write(i2s_chan_handle_t channel, const void *data,
-                            size_t bytes, size_t *written, TickType_t ticks);
+                            size_t bytes, size_t *written, uint32_t timeout_ms);
 esp_err_t i2s_channel_read(i2s_chan_handle_t channel, void *data,
-                           size_t bytes, size_t *read, TickType_t ticks);
+                           size_t bytes, size_t *read, uint32_t timeout_ms);
 
 #endif /* __AUDIO_FAKE_I2S_STD_H__ */

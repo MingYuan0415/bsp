@@ -186,6 +186,9 @@ esp_err_t mt_axp2101_get_rail_info(mt_axp2101_t *device,
                                    mt_axp2101_rail_info_t *info);
 
 /** @brief Read the PMU interrupt status registers and clear them separately. */
+/** Read and acknowledge only observed IRQ bits. Retry incomplete acknowledgements
+ * even when the physical interrupt line has already returned high. */
+esp_err_t mt_axp2101_consume_irq(mt_axp2101_t *device, bool line_active, uint32_t *status);
 esp_err_t mt_axp2101_get_irq_status(mt_axp2101_t *device, uint32_t *status);
 esp_err_t mt_axp2101_clear_irq_status(mt_axp2101_t *device);
 esp_err_t mt_axp2101_set_irq_mask(mt_axp2101_t *device, uint32_t mask);

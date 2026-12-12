@@ -15,8 +15,32 @@ typedef int gpio_num_t;
 #define GPIO_NUM_13 13
 #define GPIO_NUM_21 21
 
+#define GPIO_NUM_8 8
+#define GPIO_NUM_20 20
+#define GPIO_NUM_23 23
+#define GPIO_NUM_26 26
+#define GPIO_NUM_27 27
+#define GPIO_NUM_28 28
+#define GPIO_NUM_29 29
+#define GPIO_NUM_35 35
+#define GPIO_NUM_49 49
+#define GPIO_NUM_50 50
+#include <stdint.h>
+#define GPIO_MODE_INPUT 1
+#define GPIO_PULLUP_ENABLE 1
+#define GPIO_PULLDOWN_DISABLE 0
+typedef struct
+{
+    uint64_t pin_bit_mask;
+    int mode, pull_up_en, pull_down_en, intr_type;
+} gpio_config_t;
+int gpio_config(const gpio_config_t *config);
+int gpio_reset_pin(gpio_num_t pin);
+int gpio_pullup_dis(gpio_num_t pin);
+#define GPIO_INTR_DISABLE 0
 #define GPIO_INTR_POSEDGE 1
 
+int gpio_get_level(gpio_num_t gpio_num);
 int gpio_intr_enable(gpio_num_t gpio_num);
 int gpio_intr_disable(gpio_num_t gpio_num);
 

@@ -226,23 +226,23 @@ esp_err_t i2s_del_channel(i2s_chan_handle_t channel)
 }
 
 esp_err_t i2s_channel_write(i2s_chan_handle_t channel, const void *data,
-                            size_t bytes, size_t *written, TickType_t ticks)
+                            size_t bytes, size_t *written, uint32_t timeout_ms)
 {
     assert(channel == &s_tx_channel && data != NULL &&
            s_state.i2s_allocated[BOARD_AUDIO_FAKE_TX_CHANNEL] &&
            s_state.i2s_enabled[BOARD_AUDIO_FAKE_TX_CHANNEL]);
-    (void)ticks;
+    assert(timeout_ms == 20U);
     *written = bytes;
     return ESP_OK;
 }
 
 esp_err_t i2s_channel_read(i2s_chan_handle_t channel, void *data,
-                           size_t bytes, size_t *read, TickType_t ticks)
+                           size_t bytes, size_t *read, uint32_t timeout_ms)
 {
     assert(channel == &s_rx_channel && data != NULL &&
            s_state.i2s_allocated[BOARD_AUDIO_FAKE_RX_CHANNEL] &&
            s_state.i2s_enabled[BOARD_AUDIO_FAKE_RX_CHANNEL]);
-    (void)ticks;
+    assert(timeout_ms == 20U);
     ++s_state.i2s_read_calls;
     memset(data, (int)(0x20U + s_state.i2s_read_calls), bytes);
     *read = bytes;

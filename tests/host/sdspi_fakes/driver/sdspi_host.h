@@ -15,6 +15,8 @@ typedef struct sdmmc_host
     int flags;
     int slot;
     int max_freq_khz;
+    void *pwr_ctrl_handle;
+    esp_err_t (*set_cclk_always_on)(int slot, bool on);
 } sdmmc_host_t;
 
 typedef struct sdspi_device_config

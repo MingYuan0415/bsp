@@ -17,6 +17,9 @@
 #include "board_tca9554.h"
 #include "board_imu.h"
 
+#define BOARD_INPUT_HOME_GPIO GPIO_NUM_0
+#define BOARD_INPUT_PIN_MASK (1ULL << BOARD_INPUT_HOME_GPIO)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -113,12 +116,15 @@ typedef struct board_context
 {
     bool initialized;                          /**< Board readiness state. */
     i2c_master_bus_handle_t i2c_bus;            /**< Owned I2C bus. */
+    bool outputs_claimed;
     board_tca9554_t *io_expander_device;        /**< TCA9554 instance. */
     esp_io_expander_handle_t io_expander;       /**< TCA9554 base handle. */
     board_display_state_t display;              /**< Display state. */
     board_imu_t *imu;                            /**< QMI8658C instance. */
     bool audio_initialized;                      /**< ES8311 path state. */
     board_sdspi_t *sd_card;                      /**< Mounted SDSPI card. */
+    int sd_max_files;
+    size_t sd_allocation_unit;
     board_settings_t settings;                  /**< Persistent settings. */
     bsp_capabilities_t capabilities;            /**< Ready capabilities. */
 } board_context_t;

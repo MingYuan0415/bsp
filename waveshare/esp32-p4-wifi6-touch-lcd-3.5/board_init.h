@@ -21,6 +21,8 @@ extern "C" {
 #define BOARD_I2C_PIN_SCL                 (GPIO_NUM_8)
 #define BOARD_I2C_PIN_SDA                 (GPIO_NUM_7)
 #define BOARD_I2C_CLK_HZ                  (400000)
+#define BOARD_INPUT_HOME_GPIO BOARD_HOME_KEY_GPIO
+#define BOARD_INPUT_PIN_MASK ((1ULL << BOARD_HOME_KEY_GPIO) | (1ULL << BOARD_POWER_KEY_GPIO))
 #define BOARD_HOME_KEY_GPIO               (GPIO_NUM_35)
 #define BOARD_POWER_KEY_GPIO              (GPIO_NUM_49)
 
@@ -39,6 +41,8 @@ typedef struct board_display_state
     bsp_display_port_t port;                 /**< LCD and touch handles. */
     uint8_t brightness;                      /**< Panel brightness target. */
     board_display_power_phase_t power_phase; /**< LCD lifecycle phase. */
+    bool backlight_timer;
+    bool backlight_channel;
     bool panel_initialized;                  /**< Panel init completion. */
     bool scanout_on;                         /**< Panel scan state. */
     bool brightness_applied;                 /**< Backlight duty applied. */
@@ -62,6 +66,8 @@ typedef struct board_context
     board_display_state_t display;        /**< Display state. */
     bool audio_initialized;               /**< ES8311 path state. */
     board_sdmmc_t *sd_card;               /**< Mounted SD card. */
+    int sd_max_files;
+    size_t sd_allocation_unit;
     board_settings_t settings;            /**< Persistent settings. */
     bsp_capabilities_t capabilities;      /**< Ready capabilities. */
 } board_context_t;
@@ -169,19 +175,6 @@ esp_err_t board_input_init(void);
 
 /** @brief Join the key input task and release its resources. */
 esp_err_t board_input_deinit(void);
-
-/** @brief Register the single key event consumer. */
-esp_err_t board_input_register_handler(bsp_input_cb_t callback,
-                                       void *user_data);
-
-/** @brief Remove the key event consumer and drain in-flight callbacks. */
-esp_err_t board_input_unregister_handler(void);
-
-/** @brief Pause key sampling for a system sleep handshake. */
-esp_err_t board_input_prepare_sleep(uint32_t timeout_ms);
-
-/** @brief Resume key sampling after a system sleep handshake. */
-esp_err_t board_input_complete_sleep(uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }

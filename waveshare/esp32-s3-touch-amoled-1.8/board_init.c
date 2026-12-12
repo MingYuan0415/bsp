@@ -12,9 +12,11 @@
 #include "bsp_hal.h"
 #include "bsp_audio.h"
 #include "board_audio.h"
+#include "board_audio_ops.h"
 #include "board_imu.h"
 #include "board_imu_bridge.h"
 #include "board_init.h"
+#include "board_sd_config.h"
 #include "board_tca9554.h"
 
 #include "esp_timer.h"
@@ -132,82 +134,6 @@ static const bsp_imu_ops_t s_imu_ops =
     .get_interrupt_level = _imu_get_interrupt_level,
 };
 
-static bool _audio_is_available(void)
-{
-    return bsp_audio_is_available();
-}
-
-static esp_err_t _audio_configure(const bsp_audio_config_t *config)
-{
-    return bsp_audio_configure(config);
-}
-
-static esp_err_t _audio_start(void)
-{
-    return bsp_audio_start();
-}
-
-static esp_err_t _audio_stop(void)
-{
-    return bsp_audio_stop();
-}
-
-static esp_err_t _audio_write(void *data, size_t size, size_t *written,
-                              uint32_t timeout_ms)
-{
-    return bsp_audio_write(data, size, written, timeout_ms);
-}
-
-static esp_err_t _audio_read(void *data, size_t size, size_t *read,
-                             uint32_t timeout_ms)
-{
-    return bsp_audio_read(data, size, read, timeout_ms);
-}
-
-static esp_err_t _audio_set_volume(uint8_t volume)
-{
-    return bsp_audio_set_volume(volume);
-}
-
-static uint8_t _audio_get_volume(void)
-{
-    uint8_t volume = 0;
-    (void)bsp_audio_get_volume(&volume);
-    return volume;
-}
-
-static esp_err_t _audio_set_mute(bool muted)
-{
-    return bsp_audio_set_mute(muted);
-}
-
-static bool _audio_get_mute(void)
-{
-    bool muted = false;
-    (void)bsp_audio_get_mute(&muted);
-    return muted;
-}
-
-static esp_err_t _audio_set_pa(bool enabled)
-{
-    return bsp_audio_set_pa(enabled);
-}
-
-static const bsp_audio_ops_t s_audio_ops =
-{
-    .is_available = _audio_is_available,
-    .configure = _audio_configure,
-    .start = _audio_start,
-    .stop = _audio_stop,
-    .write = _audio_write,
-    .read = _audio_read,
-    .set_volume = _audio_set_volume,
-    .get_volume = _audio_get_volume,
-    .set_mute = _audio_set_mute,
-    .get_mute = _audio_get_mute,
-    .set_pa = _audio_set_pa,
-};
-
 static bool _sd_is_available(void)
 {
     return s_board.io_expander_device != NULL;
@@ -215,10 +141,8 @@ static bool _sd_is_available(void)
 
 static esp_err_t _sd_mount(const bsp_sd_config_t *config)
 {
-    if (config == NULL || config->mount_point == NULL ||
-            config->mount_point[0] == '\0' ||
-            strlen(config->mount_point) >=
-            sizeof(((board_sdspi_config_t *)0)->mount_path))
+    if (config == NULL || !board_sd_path_valid(config->mount_point) ||
+            !board_sd_volume_allocation_unit_valid(config->allocation_unit_size) || config->max_files <= 0)
     {
         return ESP_ERR_INVALID_ARG;
     }
@@ -226,11 +150,21 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
     {
         return ESP_ERR_INVALID_STATE;
     }
+    board_sdspi_config_t sd_config;
+    board_sdspi_config_init(&sd_config);
+    if (config->max_files > 0)
+    {
+        sd_config.max_files = config->max_files;
+    }
     if (s_board.sd_card != NULL)
     {
         if (board_sdspi_is_mounted(s_board.sd_card))
         {
-            return ESP_OK;
+            const char *path = board_sdspi_get_mount_path(s_board.sd_card);
+            return strcmp(config->mount_point, path) == 0 &&
+                   sd_config.max_files == s_board.sd_max_files &&
+                   config->allocation_unit_size == s_board.sd_allocation_unit ?
+                   ESP_OK : ESP_ERR_INVALID_STATE;
         }
         esp_err_t result = board_sdspi_unmount(s_board.sd_card);
         if (result != ESP_OK)
@@ -240,15 +174,17 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
         s_board.sd_card = NULL;
     }
 
-    board_sdspi_config_t sd_config;
-    board_sdspi_config_init(&sd_config);
     sd_config.io_expander = s_board.io_expander_device;
-    memcpy(sd_config.mount_path, config->mount_point,
-           strlen(config->mount_point) + 1U);
+    memcpy(sd_config.mount_path, config->mount_point, strlen(config->mount_point) + 1U);
     sd_config.format_if_mount_failed = config->format_if_mount_failed;
-    sd_config.max_files = config->max_files;
     sd_config.allocation_unit_size = config->allocation_unit_size;
-    return board_sdspi_mount(&sd_config, &s_board.sd_card);
+    const esp_err_t result = board_sdspi_mount(&sd_config, &s_board.sd_card);
+    if (result == ESP_OK)
+    {
+        s_board.sd_max_files = sd_config.max_files;
+        s_board.sd_allocation_unit = sd_config.allocation_unit_size;
+    }
+    return result;
 }
 
 static esp_err_t _sd_unmount(void)
@@ -277,13 +213,11 @@ static const char *_sd_get_mount_point(void)
 
 static esp_err_t _sd_format(const bsp_sd_config_t *config)
 {
-    if (s_board.sd_card == NULL)
+    if (!_sd_is_mounted())
     {
         return ESP_ERR_INVALID_STATE;
     }
-    if (config == NULL || config->mount_point == NULL ||
-            strlen(config->mount_point) >=
-            sizeof(((board_sdspi_config_t *)0)->mount_path) ||
+    if (config == NULL || !board_sd_path_valid(config->mount_point) ||
             strcmp(config->mount_point, _sd_get_mount_point()) != 0)
     {
         return ESP_ERR_INVALID_ARG;
@@ -344,65 +278,11 @@ static esp_err_t _board_io_expander_init(board_context_t *board)
         return result;
     }
 
-    result = esp_io_expander_set_dir(
-                 board->io_expander,
-                 BOARD_EXIO_PIN_LCD_RESET | BOARD_EXIO_PIN_LCD_PWR_EN |
-                 BOARD_EXIO_PIN_TOUCH_RESET,
-                 IO_EXPANDER_OUTPUT);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_dir(
-                 board->io_expander, BOARD_EXIO_PIN_PWR_BUTTON, IO_EXPANDER_INPUT);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_dir(
-                 board->io_expander,
-                 BOARD_EXIO_PIN_RTC_INT | BOARD_EXIO_PIN_PMU_IRQ |
-                 BOARD_EXIO_PIN_IMU_INT,
-                 IO_EXPANDER_INPUT);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_dir(
-                 board->io_expander, BOARD_EXIO_PIN_SD_CS, IO_EXPANDER_OUTPUT);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_LCD_RESET, 0);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_LCD_PWR_EN, 0);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_TOUCH_RESET, 0);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    /* EXIO7 is the active-low SD card chip select. Keep it deasserted until
-     * the SDSPI service owns a mount transaction. */
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_SD_CS, 1);
+    /* Reset leaves all pins as inputs. Prime the latches before driving them. */
+    board->outputs_claimed = true;
+    result = board_tca9554_configure_outputs(board->io_expander_device,
+        BOARD_EXIO_PIN_LCD_RESET | BOARD_EXIO_PIN_LCD_PWR_EN |
+        BOARD_EXIO_PIN_TOUCH_RESET | BOARD_EXIO_PIN_SD_CS, BOARD_EXIO_PIN_SD_CS);
     if (result != ESP_OK)
     {
         return result;
@@ -410,22 +290,22 @@ static esp_err_t _board_io_expander_init(board_context_t *board)
 
     vTaskDelay(pdMS_TO_TICKS(BOARD_IO_BOOT_DELAY_MS));
 
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_LCD_RESET, 1);
+    result = board_tca9554_set_output_level(
+                 board->io_expander_device, BOARD_EXIO_PIN_LCD_RESET, 1);
     if (result != ESP_OK)
     {
         return result;
     }
 
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_LCD_PWR_EN, 1);
+    result = board_tca9554_set_output_level(
+                 board->io_expander_device, BOARD_EXIO_PIN_LCD_PWR_EN, 1);
     if (result != ESP_OK)
     {
         return result;
     }
 
-    return esp_io_expander_set_level(
-               board->io_expander, BOARD_EXIO_PIN_TOUCH_RESET, 1);
+    return board_tca9554_set_output_level(
+               board->io_expander_device, BOARD_EXIO_PIN_TOUCH_RESET, 1);
 }
 
 static bool _screen_is_available(void)
@@ -570,25 +450,18 @@ static void _board_record_cleanup_error(esp_err_t *first_error, esp_err_t error)
 
 static esp_err_t _board_io_expander_deinit(board_context_t *board)
 {
-    esp_err_t first_error = ESP_OK;
-    if (board->io_expander == NULL)
+    if (!board->outputs_claimed)
     {
-        return first_error;
+        return ESP_OK;
     }
-
-    esp_err_t result = esp_io_expander_set_level(
-                           board->io_expander, BOARD_EXIO_PIN_LCD_RESET, 0);
-    _board_record_cleanup_error(&first_error, result);
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_SD_CS, 1);
-    _board_record_cleanup_error(&first_error, result);
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_LCD_PWR_EN, 0);
-    _board_record_cleanup_error(&first_error, result);
-    result = esp_io_expander_set_level(
-                 board->io_expander, BOARD_EXIO_PIN_TOUCH_RESET, 0);
-    _board_record_cleanup_error(&first_error, result);
-    return first_error;
+    esp_err_t result = board_tca9554_configure_outputs(board->io_expander_device,
+        BOARD_EXIO_PIN_LCD_RESET | BOARD_EXIO_PIN_LCD_PWR_EN |
+        BOARD_EXIO_PIN_TOUCH_RESET | BOARD_EXIO_PIN_SD_CS, BOARD_EXIO_PIN_SD_CS);
+    if (result == ESP_OK)
+    {
+        board->outputs_claimed = false;
+    }
+    return result;
 }
 
 esp_err_t board_deinit(void)
@@ -597,6 +470,12 @@ esp_err_t board_deinit(void)
     s_board.capabilities = BSP_CAPABILITY_NONE;
 
     esp_err_t first_error = ESP_OK;
+    esp_err_t input_result = board_input_deinit();
+    _board_record_cleanup_error(&first_error, input_result);
+    if (input_result != ESP_OK)
+    {
+        return first_error;
+    }
     if (s_board.sd_card != NULL)
     {
         esp_err_t result = _sd_unmount();
@@ -623,12 +502,6 @@ esp_err_t board_deinit(void)
     _board_record_cleanup_error(&first_error, board_power_deinit());
     _board_record_cleanup_error(&first_error, board_rtc_deinit());
     _board_record_cleanup_error(&first_error, board_display_deinit(&s_board));
-    esp_err_t input_result = board_input_deinit();
-    _board_record_cleanup_error(&first_error, input_result);
-    if (input_result != ESP_OK)
-    {
-        return first_error;
-    }
     const bool rtc_has_resources = board_rtc_has_resources();
     const bool power_has_resources = board_power_has_resources();
     const bool io_expander_dependents_released =

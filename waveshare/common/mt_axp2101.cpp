@@ -33,6 +33,7 @@ struct mt_axp2101
     i2c_master_dev_handle_t pmu_dev = NULL;
     SemaphoreHandle_t lock = NULL;
     bool initialized = false;
+    uint32_t pending_irq = 0;
     esp_err_t last_io_error = ESP_OK;
 };
 
@@ -348,79 +349,70 @@ bool mt_axp2101_is_ready(const mt_axp2101_t *device)
     return device && device->initialized;
 }
 
+static uint16_t _adc_value(const uint8_t *pair, uint8_t high_mask)
+{
+    return static_cast<uint16_t>(((pair[0] & high_mask) << 8) | pair[1]);
+}
+
+static esp_err_t _read_power_locked(mt_axp2101_t *device, mt_axp2101_power_info_t *info)
+{
+    /* STATUS1/2 describe a single observation. Read the adjacent ADC high/low
+     * pairs together, including the unused TS pair at offsets 2 and 3. */
+    uint8_t status[2];
+    uint8_t adc[10];
+    device->last_io_error = ESP_OK;
+    if (_mt_axp2101_register_read(AXP2101_SLAVE_ADDRESS, XPOWERS_AXP2101_STATUS1,
+                                  status, sizeof(status)) != 0 ||
+            _mt_axp2101_register_read(AXP2101_SLAVE_ADDRESS, XPOWERS_AXP2101_ADC_DATA_RELUST0,
+                                      adc, sizeof(adc)) != 0)
+    {
+        return device->last_io_error;
+    }
+    mt_axp2101_power_info_t sample = {};
+    const uint8_t current = status[1] >> 5;
+    sample.is_charging = current == 1U;
+    sample.is_discharging = current == 2U;
+    sample.is_standby = current == 0U;
+    sample.is_vbus_good = (status[0] & (1U << 5)) != 0U;
+    sample.is_vbus_connected = sample.is_vbus_good && (status[1] & (1U << 3)) == 0U;
+    sample.charger_status = _mt_axp2101_convert_charger_status(status[1] & 7U);
+    sample.battery_percent = -1;
+    if ((status[0] & (1U << 3)) != 0U)
+    {
+        uint8_t percent = 0;
+        esp_err_t result = _mt_axp2101_read_register_byte(device,
+            XPOWERS_AXP2101_BAT_PERCENT_DATA, &percent);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+        sample.battery_percent = static_cast<int8_t>(percent > 100U ? 100U : percent);
+        sample.battery_voltage_mv = _adc_value(adc, 0x1FU);
+    }
+    if (sample.is_vbus_connected)
+    {
+        sample.vbus_voltage_mv = _adc_value(adc + 4, 0x3FU);
+    }
+    sample.system_voltage_mv = _adc_value(adc + 6, 0x3FU);
+    sample.chip_temperature_c = XPOWERS_AXP2101_CONVERSION(_adc_value(adc + 8, 0x3FU));
+    *info = sample;
+    return ESP_OK;
+}
+
 esp_err_t mt_axp2101_get_power_info(
     mt_axp2101_t *device, mt_axp2101_power_info_t *power_info)
 {
-    esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
-    mt_axp2101_power_info_t info = {};
     if (!device || !power_info)
     {
-        goto exit;
+        return ESP_ERR_INVALID_ARG;
     }
-
-    if (!device->lock || s_callback_device != device)
+    if (!device->lock || !device->initialized || s_callback_device != device)
     {
-        result = ESP_ERR_INVALID_STATE;
-        goto exit;
+        return ESP_ERR_INVALID_STATE;
     }
-
     xSemaphoreTake(device->lock, portMAX_DELAY);
-    lock_owned = true;
-
-    if (!device->initialized)
-    {
-        result = ESP_ERR_INVALID_STATE;
-        goto exit;
-    }
-
-    device->last_io_error = ESP_OK;
-
-    info.chip_temperature_c = device->pmu.getTemperature();
-    info.is_charging = device->pmu.isCharging();
-    info.is_discharging = device->pmu.isDischarge();
-    info.is_standby = device->pmu.isStandby();
-    info.is_vbus_connected = device->pmu.isVbusIn();
-    info.is_vbus_good = device->pmu.isVbusGood();
-    info.charger_status = _mt_axp2101_convert_charger_status(
-                              (uint8_t)device->pmu.getChargerStatus());
-
-    info.battery_voltage_mv = device->pmu.getBattVoltage();
-    info.vbus_voltage_mv = device->pmu.getVbusVoltage();
-    info.system_voltage_mv = device->pmu.getSystemVoltage();
-
-    if (device->pmu.isBatteryConnect())
-    {
-        int percent = device->pmu.getBatteryPercent();
-        if (percent < 0)
-        {
-            info.battery_percent = -1;
-        }
-        else if (percent > 100)
-        {
-            info.battery_percent = 100;
-        }
-        else
-        {
-            info.battery_percent = (int8_t)percent;
-        }
-    }
-    else
-    {
-        info.battery_percent = -1;
-    }
-
-    result = device->last_io_error;
-    if (result == ESP_OK)
-    {
-        *power_info = info;
-    }
-
-exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(device->lock);
-    }
+    const esp_err_t result = _read_power_locked(device, power_info);
+    xSemaphoreGive(device->lock);
     return result;
 }
 
@@ -891,6 +883,41 @@ esp_err_t mt_axp2101_get_rail_info(mt_axp2101_t *device,
     if (result == ESP_OK)
     {
         *info = readback;
+    }
+    xSemaphoreGive(device->lock);
+    return result;
+}
+
+esp_err_t mt_axp2101_consume_irq(mt_axp2101_t *device, bool line_active, uint32_t *status)
+{
+    if (!mt_axp2101_is_ready(device) || status == nullptr || s_callback_device != device)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(device->lock, portMAX_DELAY);
+    device->last_io_error = ESP_OK;
+    if (line_active || device->pending_irq != 0U)
+    {
+        const uint32_t observed = static_cast<uint32_t>(device->pmu.getIrqStatus());
+        if (device->last_io_error == ESP_OK)
+        {
+            device->pending_irq |= observed;
+            for (unsigned i = 0; i < XPOWERS_AXP2101_INTSTS_CNT; ++i)
+            {
+                const uint8_t bits = static_cast<uint8_t>(observed >> (8U * i));
+                if (bits != 0 && _mt_axp2101_write_register_byte(device,
+                        XPOWERS_AXP2101_INTSTS1 + i, bits) != ESP_OK)
+                {
+                    break;
+                }
+            }
+        }
+    }
+    const esp_err_t result = device->last_io_error;
+    if (result == ESP_OK)
+    {
+        *status = device->pending_irq;
+        device->pending_irq = 0;
     }
     xSemaphoreGive(device->lock);
     return result;

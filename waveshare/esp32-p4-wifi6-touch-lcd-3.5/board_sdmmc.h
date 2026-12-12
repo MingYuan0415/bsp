@@ -38,8 +38,8 @@ void board_sdmmc_config_init(board_sdmmc_config_t *config);
  * @param config contains the mount policy and clock.
  * @param out_device receives the owned mounted instance.
  *
- * @return ESP_OK on success; otherwise an ESP-IDF error. On failure no
- *         instance is returned and all resources are released.
+ * @return ESP_OK on success; otherwise an ESP-IDF error. On rollback failure,
+ *         retry board_sdmmc_unmount() on the returned partial instance.
  */
 esp_err_t board_sdmmc_mount(const board_sdmmc_config_t *config,
                             board_sdmmc_t **out_device);
@@ -56,7 +56,7 @@ esp_err_t board_sdmmc_unmount(board_sdmmc_t *device);
 /** @brief Report whether the card is mounted. */
 bool board_sdmmc_is_mounted(const board_sdmmc_t *device);
 
-/** @brief Return the active mount path, or an empty string. */
+/** @brief Return the active mount path, or NULL when unmounted. */
 const char *board_sdmmc_get_mount_path(const board_sdmmc_t *device);
 
 /**

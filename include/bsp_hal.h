@@ -120,7 +120,7 @@ typedef struct bsp_audio_config
 /** @brief Removable SD filesystem mount settings. */
 typedef struct bsp_sd_config
 {
-    const char *mount_point;          /**< VFS mount path. */
+    const char *mount_point;          /**< Absolute VFS path, 2–13 bytes, no trailing slash. */
     bool format_if_mount_failed;      /**< Allow destructive format recovery. */
     int max_files;                    /**< Maximum simultaneously open files. */
     size_t allocation_unit_size;      /**< FAT allocation unit when formatting. */
@@ -281,10 +281,10 @@ typedef struct bsp_audio_ops
 typedef struct bsp_sd_ops
 {
     bool (*is_available)(void); /**< Report SD wiring availability. */
-    esp_err_t (*mount)(const bsp_sd_config_t *config); /**< Mount the card. */
+    esp_err_t (*mount)(const bsp_sd_config_t *config); /**< Remount requires the same path, file limit and allocation unit. */
     esp_err_t (*unmount)(void); /**< Unmount the card. */
     bool (*is_mounted)(void); /**< Report current mount state. */
-    const char *(*get_mount_point)(void); /**< Return the active mount path. */
+    const char *(*get_mount_point)(void); /**< Return the active mount path or NULL. */
     /**
      * @brief Erase the mounted card and mount it again.
      *

@@ -185,26 +185,6 @@ static esp_err_t _pcf85063_write_control_2(mt_pcf85063_t *device,
                device, MT_PCF85063_REG_CONTROL_2, &control_2, 1);
 }
 
-static esp_err_t _pcf85063_normalize_mode(mt_pcf85063_t *device)
-{
-    uint8_t control_1 = 0;
-    esp_err_t result = _pcf85063_read_control_1(device, &control_1);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-
-    uint8_t normalized = (uint8_t)(control_1 &
-                                   ~(MT_PCF85063_CTRL1_EXT_TEST |
-                                     MT_PCF85063_CTRL1_12_24 |
-                                     MT_PCF85063_CTRL1_STOP));
-    if (normalized != control_1)
-    {
-        result = _pcf85063_write_control_1(device, normalized);
-    }
-    return result;
-}
-
 static esp_err_t _pcf85063_validate_time_for_set(
     const struct tm *timeinfo, struct tm *normalized_time)
 {
@@ -303,7 +283,9 @@ esp_err_t mt_pcf85063_create(i2c_master_bus_handle_t i2c_bus, mt_pcf85063_t **ou
         goto cleanup;
     }
 
-    result = _pcf85063_normalize_mode(device);
+    /* Preserve STOP, test and 12-hour mode across probe and reboots. */
+    uint8_t control = 0;
+    result = _pcf85063_read_control_1(device, &control);
     if (result != ESP_OK)
     {
         esp_err_t cleanup_ret = mt_pcf85063_destroy(device);
@@ -412,10 +394,42 @@ static esp_err_t _pcf85063_decode_time(
     return ESP_OK;
 }
 
+static esp_err_t _pcf85063_read_time_locked(mt_pcf85063_t *device, struct tm *timeinfo,
+        esp_err_t invalid_calendar)
+{
+    uint8_t control_1 = 0;
+    esp_err_t result = _pcf85063_read_control_1(device, &control_1);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    if ((control_1 & (MT_PCF85063_CTRL1_EXT_TEST |
+                      MT_PCF85063_CTRL1_12_24 |
+                      MT_PCF85063_CTRL1_STOP)) != 0)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint8_t raw_time[MT_PCF85063_TIME_REG_COUNT] = {0};
+    result = _pcf85063_read_registers(device, MT_PCF85063_REG_SECONDS,
+                                      raw_time, sizeof(raw_time));
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+
+    if ((raw_time[0] & MT_PCF85063_SECONDS_OS) != 0)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* I2C NACK also uses INVALID_RESPONSE. Translate decode failures only. */
+    return _pcf85063_decode_time(raw_time, timeinfo) == ESP_OK ? ESP_OK : invalid_calendar;
+}
+
 esp_err_t mt_pcf85063_get_time(mt_pcf85063_t *device, struct tm *timeinfo)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (!device || !timeinfo)
     {
         return result;
@@ -427,48 +441,8 @@ esp_err_t mt_pcf85063_get_time(mt_pcf85063_t *device, struct tm *timeinfo)
     }
 
     xSemaphoreTake(device->lock, portMAX_DELAY);
-    lock_owned = true;
-
-    uint8_t control_1 = 0;
-    result = _pcf85063_read_control_1(device, &control_1);
-    if (result != ESP_OK)
-    {
-        goto exit;
-    }
-    if ((control_1 & (MT_PCF85063_CTRL1_EXT_TEST |
-                      MT_PCF85063_CTRL1_12_24 |
-                      MT_PCF85063_CTRL1_STOP)) != 0)
-    {
-        result = ESP_ERR_INVALID_STATE;
-        goto exit;
-    }
-
-    uint8_t raw_time[MT_PCF85063_TIME_REG_COUNT] = {0};
-    result = _pcf85063_read_registers(device, MT_PCF85063_REG_SECONDS,
-                                      raw_time, sizeof(raw_time));
-    if (result != ESP_OK)
-    {
-        goto exit;
-    }
-
-    if ((raw_time[0] & MT_PCF85063_SECONDS_OS) != 0)
-    {
-        result = ESP_ERR_INVALID_STATE;
-        goto exit;
-    }
-
-    struct tm value;
-    result = _pcf85063_decode_time(raw_time, &value);
-    if (result == ESP_OK)
-    {
-        *timeinfo = value;
-    }
-
-exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(device->lock);
-    }
+    result = _pcf85063_read_time_locked(device, timeinfo, ESP_ERR_INVALID_RESPONSE);
+    xSemaphoreGive(device->lock);
     return result;
 }
 
@@ -526,11 +500,21 @@ esp_err_t mt_pcf85063_set_time(mt_pcf85063_t *device, const struct tm *timeinfo)
 
     result = _pcf85063_write_registers(
                  device, MT_PCF85063_REG_SECONDS, raw_time, sizeof(raw_time));
-    const uint8_t running_control_1 = (uint8_t)(stopped_control_1 & ~MT_PCF85063_CTRL1_STOP);
-    esp_err_t resume_ret = _pcf85063_write_control_1(device, running_control_1);
+    /* A partial write must stay stopped, even across a reset. Verify before
+     * restarting so a second rollover cannot invalidate the comparison. */
+    uint8_t check[MT_PCF85063_TIME_REG_COUNT];
     if (result == ESP_OK)
     {
-        result = resume_ret;
+        result = _pcf85063_read_registers(device, MT_PCF85063_REG_SECONDS,
+                                          check, sizeof(check));
+    }
+    if (result == ESP_OK && memcmp(check, raw_time, sizeof(check)) != 0)
+    {
+        result = ESP_ERR_INVALID_RESPONSE;
+    }
+    if (result == ESP_OK)
+    {
+        result = _pcf85063_write_control_1(device, stopped_control_1 & ~MT_PCF85063_CTRL1_STOP);
     }
 
 exit:
@@ -568,6 +552,12 @@ esp_err_t mt_pcf85063_alarm_configure(
     };
 
     xSemaphoreTake(device->lock, portMAX_DELAY);
+    struct tm now;
+    result = _pcf85063_read_time_locked(device, &now, ESP_ERR_INVALID_STATE);
+    if (result != ESP_OK)
+    {
+        goto exit;
+    }
     uint8_t control_2 = 0U;
     result = _pcf85063_read_control_2(device, &control_2);
     if (result != ESP_OK)

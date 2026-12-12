@@ -35,6 +35,10 @@ struct board_tca9554
 };
 
 static std::array<uint8_t, 256> s_registers;
+static unsigned s_reads;
+static uint8_t s_fail_read;
+static uint8_t s_fail_ack;
+static uint8_t s_arrival;
 static fake_i2c_bus s_i2c_bus;
 static fake_i2c_device s_i2c_device;
 static esp_err_t s_remove_result = ESP_OK;
@@ -81,6 +85,14 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
     {
         return ESP_ERR_INVALID_ARG;
     }
+    if (data[0] >= XPOWERS_AXP2101_INTSTS1 && data[0] <= XPOWERS_AXP2101_INTSTS3)
+    {
+        assert(size == 2U);
+        s_registers[XPOWERS_AXP2101_INTSTS2] |= s_arrival;
+        s_arrival = 0;
+        s_registers[data[0]] &= ~data[1];
+        return s_fail_ack == data[0] ? ESP_FAIL : ESP_OK;
+    }
     memcpy(&s_registers[data[0]], &data[1], size - 1U);
     return ESP_OK;
 }
@@ -98,6 +110,11 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
             static_cast<size_t>(write_data[0]) + read_size > s_registers.size())
     {
         return ESP_ERR_INVALID_ARG;
+    }
+    ++s_reads;
+    if (s_fail_read && write_data[0] == s_fail_read)
+    {
+        return ESP_FAIL;
     }
     memcpy(read_data, &s_registers[write_data[0]], read_size);
     return ESP_OK;
@@ -135,6 +152,41 @@ static mt_axp2101_t *_create_board_pmu(void)
     assert(mt_axp2101_create(&s_i2c_bus, &device) == ESP_OK);
     assert(device != nullptr);
     return device;
+}
+
+static void _test_power_snapshot(void)
+{
+    mt_axp2101_t *device = _create_board_pmu();
+    uint32_t irq = 0;
+    s_registers[XPOWERS_AXP2101_INTSTS2] = 0x08;
+    s_arrival = 0x80;
+    assert(mt_axp2101_consume_irq(device, true, &irq) == ESP_OK && irq == 0x800);
+    assert(s_registers[XPOWERS_AXP2101_INTSTS2] == 0x80);
+    s_registers[XPOWERS_AXP2101_INTSTS3] = 0x10;
+    s_fail_ack = XPOWERS_AXP2101_INTSTS3;
+    assert(mt_axp2101_consume_irq(device, true, &irq) == ESP_FAIL && irq == 0x800);
+    s_fail_ack = 0;
+    assert(mt_axp2101_consume_irq(device, false, &irq) == ESP_OK && irq == 0x108000);
+    assert(mt_axp2101_consume_irq(device, false, &irq) == ESP_OK && irq == 0);
+    s_registers[XPOWERS_AXP2101_STATUS1] = 0x28;
+    s_registers[XPOWERS_AXP2101_STATUS2] = 0x21;
+    s_registers[XPOWERS_AXP2101_BAT_PERCENT_DATA] = 105;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST0] = 0xEF;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST1] = 0x12;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST4] = 0xD3;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST6] = 0xCF;
+    mt_axp2101_power_info_t info = {};
+    s_reads = 0;
+    assert(mt_axp2101_get_power_info(device, &info) == ESP_OK && s_reads == 3);
+    assert(info.is_charging && info.is_vbus_connected && info.battery_percent == 100);
+    assert(info.battery_voltage_mv == 0xF12 && info.vbus_voltage_mv == 0x1300 && info.system_voltage_mv == 0xF00);
+    s_fail_read = XPOWERS_AXP2101_ADC_DATA_RELUST0;
+    s_registers[XPOWERS_AXP2101_STATUS1] = 0;
+    assert(mt_axp2101_get_power_info(device, &info) == ESP_FAIL && info.battery_percent == 100);
+    s_fail_read = 0;
+    assert(mt_axp2101_get_power_info(device, &info) == ESP_OK && info.battery_percent == -1);
+    assert(info.battery_voltage_mv == 0 && info.vbus_voltage_mv == 0);
+    assert(mt_axp2101_destroy(device) == ESP_OK);
 }
 
 static void _test_board_irq_status_byte_order(void)
@@ -190,6 +242,7 @@ static void _test_board_power_cleanup_ownership(void)
 
 int main(void)
 {
+    _test_power_snapshot();
     _test_board_irq_status_byte_order();
     _test_board_precharge_range();
     _test_board_power_cleanup_ownership();

@@ -7,6 +7,8 @@ typedef int spi_host_device_t;
 
 typedef struct spi_bus_config
 {
+    int mosi_io_num, miso_io_num, sclk_io_num;
+    int quadwp_io_num, quadhd_io_num;
     int max_transfer_sz;
 } spi_bus_config_t;
 

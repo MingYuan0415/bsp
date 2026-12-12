@@ -28,6 +28,8 @@ struct board_tca9554
     esp_io_expander_t base;
     i2c_master_dev_handle_t i2c_device;
     SemaphoreHandle_t lock;
+    esp_io_expander_t cs;
+    bool cache_valid;
     uint8_t output;
     uint8_t direction;
 };
@@ -59,24 +61,44 @@ static esp_err_t _board_tca9554_read_register(board_tca9554_t *device,
     return result;
 }
 
-static esp_err_t _board_tca9554_write_register(board_tca9554_t *device,
-        uint8_t address,
-        uint8_t value)
+/* All cached register access, including reconciliation after an ambiguous
+ * I2C error, takes place under the same device mutex. */
+static esp_err_t _refresh_locked(board_tca9554_t *device)
 {
-    esp_err_t result = ESP_ERR_INVALID_ARG;
-    if (device == NULL || device->i2c_device == NULL)
+    if (device->cache_valid)
     {
-        return result;
+        return ESP_OK;
     }
+    uint8_t reg = BOARD_TCA9554_REG_OUTPUT;
+    esp_err_t result = i2c_master_transmit_receive(device->i2c_device, &reg, 1,
+        &device->output, 1, BOARD_TCA9554_I2C_TIMEOUT_MS);
+    if (result == ESP_OK)
+    {
+        reg = BOARD_TCA9554_REG_DIRECTION;
+        result = i2c_master_transmit_receive(device->i2c_device, &reg, 1,
+                                             &device->direction, 1, BOARD_TCA9554_I2C_TIMEOUT_MS);
+    }
+    device->cache_valid = result == ESP_OK;
+    return result;
+}
 
-    const uint8_t data[] = {address, value};
-    xSemaphoreTake(device->lock, portMAX_DELAY);
-    result = i2c_master_transmit(device->i2c_device,
-                                 data,
-                                 sizeof(data),
-                                 BOARD_TCA9554_I2C_TIMEOUT_MS);
-    xSemaphoreGive(device->lock);
-
+static esp_err_t _write_locked(board_tca9554_t *device, uint8_t reg, uint8_t value)
+{
+    const uint8_t data[] = {reg, value};
+    esp_err_t result = i2c_master_transmit(device->i2c_device, data,
+                                           sizeof(data), BOARD_TCA9554_I2C_TIMEOUT_MS);
+    if (result != ESP_OK)
+    {
+        device->cache_valid = false;
+    }
+    else if (reg == BOARD_TCA9554_REG_DIRECTION)
+    {
+        device->direction = value;
+    }
+    else
+    {
+        device->output = value;
+    }
     return result;
 }
 
@@ -85,72 +107,54 @@ esp_err_t board_tca9554_read_inputs(board_tca9554_t *device, uint8_t *value)
     return _board_tca9554_read_register(device, BOARD_TCA9554_REG_INPUT, value);
 }
 
-esp_err_t board_tca9554_set_output_level(board_tca9554_t *device,
-        uint8_t pin_mask,
-        uint8_t level)
+static esp_err_t _update(board_tca9554_t *device, uint8_t mask,
+                         uint8_t levels, bool set_latch, bool set_direction,
+                         bool output)
 {
-    if (device == NULL || device->i2c_device == NULL || device->lock == NULL ||
-            pin_mask == 0U || (level != 0U && level != 1U))
+    if (device == NULL || mask == 0U)
     {
         return ESP_ERR_INVALID_ARG;
     }
-
     xSemaphoreTake(device->lock, portMAX_DELAY);
-    if ((device->direction & pin_mask) != 0U)
+    esp_err_t result = _refresh_locked(device);
+    if (result == ESP_OK && !set_direction && (mask & device->direction) != 0U)
     {
-        xSemaphoreGive(device->lock);
-        return ESP_ERR_INVALID_STATE;
+        result = ESP_ERR_INVALID_STATE;
     }
-
-    const uint8_t next_output = level != 0U ?
-                                (uint8_t)(device->output | pin_mask) :
-                                (uint8_t)(device->output & (uint8_t)~pin_mask);
-    esp_err_t result = ESP_OK;
-    if (next_output != device->output)
+    const uint8_t next = (device->output & ~mask) | (levels & mask);
+    if (result == ESP_OK && set_latch && next != device->output)
     {
-        const uint8_t data[] = {BOARD_TCA9554_REG_OUTPUT, next_output};
-        result = i2c_master_transmit(device->i2c_device,
-                                     data,
-                                     sizeof(data),
-                                     BOARD_TCA9554_I2C_TIMEOUT_MS);
-        if (result == ESP_OK)
-        {
-            device->output = next_output;
-        }
+        result = _write_locked(device, BOARD_TCA9554_REG_OUTPUT, next);
+    }
+    const uint8_t direction = output ? device->direction & ~mask : device->direction | mask;
+    if (result == ESP_OK && set_direction && direction != device->direction)
+    {
+        result = _write_locked(device, BOARD_TCA9554_REG_DIRECTION, direction);
     }
     xSemaphoreGive(device->lock);
     return result;
 }
 
-esp_err_t board_tca9554_set_direction(board_tca9554_t *device,
-                                      uint8_t pin_mask,
-                                      bool output)
+esp_err_t board_tca9554_configure_outputs(board_tca9554_t *device,
+        uint8_t mask, uint8_t levels)
 {
-    if (device == NULL || device->i2c_device == NULL || device->lock == NULL ||
-            pin_mask == 0U)
+    return _update(device, mask, levels, true, true, true);
+}
+
+esp_err_t board_tca9554_set_output_level(board_tca9554_t *device,
+        uint8_t mask, uint8_t level)
+{
+    if (level > 1U)
     {
         return ESP_ERR_INVALID_ARG;
     }
+    return _update(device, mask, level ? mask : 0U, true, false, false);
+}
 
-    xSemaphoreTake(device->lock, portMAX_DELAY);
-    const uint8_t next_direction = output ?
-                                   (uint8_t)(device->direction & (uint8_t)~pin_mask) :
-                                   (uint8_t)(device->direction | pin_mask);
-    esp_err_t result = ESP_OK;
-    if (next_direction != device->direction)
-    {
-        const uint8_t data[] = {BOARD_TCA9554_REG_DIRECTION, next_direction};
-        result = i2c_master_transmit(device->i2c_device,
-                                     data,
-                                     sizeof(data),
-                                     BOARD_TCA9554_I2C_TIMEOUT_MS);
-        if (result == ESP_OK)
-        {
-            device->direction = next_direction;
-        }
-    }
-    xSemaphoreGive(device->lock);
-    return result;
+esp_err_t board_tca9554_set_direction(board_tca9554_t *device,
+                                      uint8_t mask, bool output)
+{
+    return _update(device, mask, 0U, false, true, output);
 }
 
 esp_err_t board_tca9554_get_input_level(board_tca9554_t *device,
@@ -189,84 +193,82 @@ static esp_err_t _board_tca9554_read_input_reg(esp_io_expander_handle_t handle, 
     return result;
 }
 
-static esp_err_t _board_tca9554_write_output_reg(esp_io_expander_handle_t handle, uint32_t value)
-{
-    esp_err_t result = ESP_ERR_INVALID_ARG;
-    if (handle == NULL)
-    {
-        return result;
-    }
+#define BOARD_SD_CS (1U << 7)
 
-    board_tca9554_t *device = _board_tca9554_from_base(handle);
-    const uint8_t output = (uint8_t)value;
-    result = _board_tca9554_write_register(device, BOARD_TCA9554_REG_OUTPUT, output);
+/* Only expose logical pin 0 to the GPIO wrapper. Its read and write callbacks
+ * are separate, so a full-register snapshot must never cross that boundary. */
+static board_tca9554_t *_cs_device(esp_io_expander_handle_t handle)
+{
+    return (board_tca9554_t *)((uint8_t *)handle - offsetof(board_tca9554_t, cs));
+}
+
+static esp_err_t _cs_read(esp_io_expander_handle_t handle, uint32_t *value,
+                          bool direction)
+{
+    board_tca9554_t *device = _cs_device(handle);
+    xSemaphoreTake(device->lock, portMAX_DELAY);
+    esp_err_t result = _refresh_locked(device);
     if (result == ESP_OK)
     {
-        device->output = output;
+        *value = ((direction ? device->direction : device->output) & BOARD_SD_CS) != 0U;
     }
-
+    xSemaphoreGive(device->lock);
     return result;
 }
 
-static esp_err_t _board_tca9554_read_output_reg(esp_io_expander_handle_t handle, uint32_t *value)
+static esp_err_t _cs_read_input(esp_io_expander_handle_t handle, uint32_t *value)
 {
-    if (handle == NULL || value == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *value = _board_tca9554_from_base(handle)->output;
-    return ESP_OK;
-}
-
-static esp_err_t _board_tca9554_write_direction_reg(esp_io_expander_handle_t handle, uint32_t value)
-{
-    esp_err_t result = ESP_ERR_INVALID_ARG;
-    if (handle == NULL)
-    {
-        return result;
-    }
-
-    board_tca9554_t *device = _board_tca9554_from_base(handle);
-    const uint8_t direction = (uint8_t)value;
-    result = _board_tca9554_write_register(
-                 device, BOARD_TCA9554_REG_DIRECTION, direction);
+    uint8_t levels = 0;
+    esp_err_t result = board_tca9554_read_inputs(_cs_device(handle), &levels);
     if (result == ESP_OK)
     {
-        device->direction = direction;
+        *value = (levels & BOARD_SD_CS) != 0U;
     }
-
     return result;
 }
 
-static esp_err_t _board_tca9554_read_direction_reg(esp_io_expander_handle_t handle, uint32_t *value)
+static esp_err_t _cs_read_output(esp_io_expander_handle_t handle, uint32_t *value)
 {
-    if (handle == NULL || value == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
+    return _cs_read(handle, value, false);
+}
 
-    *value = _board_tca9554_from_base(handle)->direction;
-    return ESP_OK;
+static esp_err_t _cs_read_direction(esp_io_expander_handle_t handle, uint32_t *value)
+{
+    return _cs_read(handle, value, true);
+}
+
+static esp_err_t _cs_write_output(esp_io_expander_handle_t handle, uint32_t value)
+{
+    return board_tca9554_set_output_level(_cs_device(handle), BOARD_SD_CS, value & 1U);
+}
+
+static esp_err_t _cs_write_direction(esp_io_expander_handle_t handle, uint32_t value)
+{
+    return board_tca9554_set_direction(_cs_device(handle), BOARD_SD_CS, (value & 1U) == 0U);
+}
+
+esp_io_expander_handle_t board_tca9554_get_sd_cs(board_tca9554_t *device)
+{
+    return device == NULL ? NULL : &device->cs;
 }
 
 static esp_err_t _board_tca9554_reset_once(
     esp_io_expander_handle_t handle, uint8_t *failed_register)
 {
-    if (failed_register != NULL)
-    {
-        *failed_register = BOARD_TCA9554_REG_DIRECTION;
-    }
-    esp_err_t result = _board_tca9554_write_direction_reg(
-                           handle, BOARD_TCA9554_REGISTER_DEFAULT);
+    board_tca9554_t *device = _board_tca9554_from_base(handle);
+    xSemaphoreTake(device->lock, portMAX_DELAY);
+    uint8_t reg = BOARD_TCA9554_REG_DIRECTION;
+    esp_err_t result = _write_locked(device, reg, BOARD_TCA9554_REGISTER_DEFAULT);
     if (result == ESP_OK)
     {
-        if (failed_register != NULL)
-        {
-            *failed_register = BOARD_TCA9554_REG_OUTPUT;
-        }
-        result = _board_tca9554_write_output_reg(
-                     handle, BOARD_TCA9554_REGISTER_DEFAULT);
+        reg = BOARD_TCA9554_REG_OUTPUT;
+        result = _write_locked(device, reg, BOARD_TCA9554_REGISTER_DEFAULT);
+    }
+    device->cache_valid = result == ESP_OK;
+    xSemaphoreGive(device->lock);
+    if (failed_register != NULL)
+    {
+        *failed_register = reg;
     }
     return result;
 }
@@ -349,10 +351,13 @@ esp_err_t board_tca9554_create(i2c_master_bus_handle_t i2c_bus,
     }
 
     device->base.read_input_reg = _board_tca9554_read_input_reg;
-    device->base.write_output_reg = _board_tca9554_write_output_reg;
-    device->base.read_output_reg = _board_tca9554_read_output_reg;
-    device->base.write_direction_reg = _board_tca9554_write_direction_reg;
-    device->base.read_direction_reg = _board_tca9554_read_direction_reg;
+    device->cs.config.io_count = 1U;
+    device->cs.config.flags.dir_out_bit_zero = 1;
+    device->cs.read_input_reg = _cs_read_input;
+    device->cs.read_output_reg = _cs_read_output;
+    device->cs.write_output_reg = _cs_write_output;
+    device->cs.read_direction_reg = _cs_read_direction;
+    device->cs.write_direction_reg = _cs_write_direction;
     device->base.reset = _board_tca9554_reset;
     device->base.del = _board_tca9554_delete_base;
     device->base.config.io_count = BOARD_TCA9554_IO_COUNT;

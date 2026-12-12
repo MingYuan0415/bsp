@@ -327,16 +327,7 @@ esp_err_t board_imu_create(i2c_master_bus_handle_t i2c_bus,
         goto cleanup;
     }
 
-    if (io_expander != NULL)
-    {
-        result = esp_io_expander_set_dir(io_expander, BOARD_IMU_INT1_PIN,
-                                         IO_EXPANDER_INPUT);
-        if (result != ESP_OK)
-        {
-            goto cleanup;
-        }
-    }
-
+    /* Board initialization leaves EXIO6 configured as an input. */
     xSemaphoreTake(device->lock, portMAX_DELAY);
     result = _board_imu_reset_locked(device);
     if (result == ESP_OK)
@@ -515,22 +506,13 @@ esp_err_t board_imu_read(board_imu_t *device, board_imu_sample_t *sample)
         return ESP_ERR_INVALID_ARG;
     }
 
-    uint8_t status[3] = {0};
-    uint8_t timestamp[3] = {0};
-    uint8_t values[14] = {0};
+    /* CTRL1 enables auto-increment. STATUSINT through GZ_H are contiguous. */
+    uint8_t status[BOARD_IMU_TEMPERATURE_REG - BOARD_IMU_STATUS_INT_REG + 14U];
+    const uint8_t *timestamp = status + (BOARD_IMU_TIMESTAMP_REG - BOARD_IMU_STATUS_INT_REG);
+    const uint8_t *values = status + (BOARD_IMU_TEMPERATURE_REG - BOARD_IMU_STATUS_INT_REG);
     xSemaphoreTake(device->lock, portMAX_DELAY);
     esp_err_t result = _board_imu_read_locked(device, BOARD_IMU_STATUS_INT_REG,
         status, sizeof(status));
-    if (result == ESP_OK)
-    {
-        result = _board_imu_read_locked(device, BOARD_IMU_TIMESTAMP_REG,
-                                        timestamp, sizeof(timestamp));
-    }
-    if (result == ESP_OK)
-    {
-        result = _board_imu_read_locked(device, BOARD_IMU_TEMPERATURE_REG,
-                                        values, sizeof(values));
-    }
     if (result != ESP_OK)
     {
         xSemaphoreGive(device->lock);

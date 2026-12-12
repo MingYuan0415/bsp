@@ -19,7 +19,6 @@ set(MT_BOARD_SOURCES
     board_init.c
     board_display.c
     board_input.c
-    board_audio.c
     board_sdspi.c
     board_i2c_panel_io.c
     board_tca9554.c
