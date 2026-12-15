@@ -46,7 +46,7 @@ PCM 格式、音量、mute 和目标 PA 状态由上层运行时产品配置传�
 `bsp_audio_start()` 返回 `ESP_ERR_INVALID_STATE`。
 
 显示传输配置属于板级 profile，不通过 Kconfig 覆盖。[S3 显示配置](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)固定为
-368 x 448 RGB565、40 MHz QSPI、5 行传输、44 行物理 DMA 上限、队列深度 1，
+368 x 448 RGB565、40 MHz QSPI、5 行传输、44 行物理 DMA 上限、队列深度 2，
 并关闭 PSRAM Direct DMA 和 TE 同步。40 MHz 是项目经验值，并非 SH8601A preliminary
 Table 14 保证的频率；既有 80 MHz 对照收益不足。ESP-IDF 6.1 下启用非 TE Direct
 DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验配置入口。P4 后端固定为
@@ -95,7 +95,7 @@ target 或 manifest rule 选择，不能通过 `CONFIG_BOARD_TYPE_*` 改变
 | SD | SDSPI 使用 SPI3，MOSI/MISO/CLK 为 GPIO1/3/2，EXIO7 经单引脚 GPIO wrapper 作为低有效 CS，默认 20 MHz | `BSP_CAPABILITY_SD`、`bsp_hal_get_sd()`；mount/unmount 和挂载状态查询 |
 | AXP2101 | EXIO5 为低有效 IRQ；轮询时只确认快照中已读到的状态位 | `BSP_CAPABILITY_POWER`、`bsp_hal_get_power()`；`get_info` 和 `poll_irq` |
 | PCF85063 | EXIO3 为低有效 RTC_INT；探测时保留 STOP、测试与小时模式，设置 UTC 时停钟并回读校验后再启动。支持重复日历 alarm、pending 查询和清除 | `BSP_CAPABILITY_RTC`、`bsp_hal_get_rtc()`；`alarm_configure/disable/get_status/clear/poll_interrupt` |
-| AMOLED TE | 面板 TE 连接 GPIO13，但当前真机未检测到有效边沿，板级 profile 固定关闭。SPI 请求 5 行（3,680 B），队列深度 1，关闭 PSRAM 直 DMA。绘制缓冲尺寸与渲染条带策略属于显示 adapter 消费者 | `bsp_display_port_t.transport` 导出 QSPI、40 MHz、4 data lines、16 bpp、传输和 DMA 行数；`te` 仅导出同步状态、GPIO 与边沿 |
+| AMOLED TE | 面板 TE 连接 GPIO13，但当前真机未检测到有效边沿，板级 profile 固定关闭。SPI 请求 5 行（3,680 B），队列深度 2，关闭 PSRAM 直 DMA。绘制缓冲尺寸与渲染条带策略属于显示 adapter 消费者 | `bsp_display_port_t.transport` 导出 QSPI、40 MHz、4 data lines、16 bpp、传输和 DMA 行数；`te` 仅导出同步状态、GPIO 与边沿 |
 
 AXP2101 默认 profile 与原理图一致：DCDC1/2/3/4 为 3.3/0.9/1.2/1.8 V，DCDC5 关闭；ALDO1/2/3/4 为 3.3/3.3/3.0/1.8 V；BLDO1/2 为 1.2/2.8 V；CPUSLDO 为 1.2 V；DLDO1/2 关闭。充电参数为预充 50 mA、恒流 200 mA、终止 25 mA、目标 4.1 V，并启用电池检测、Gauge、主电池充电以及电池/VBUS/电源键/充电状态 IRQ。
 

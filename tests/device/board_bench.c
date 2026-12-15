@@ -42,7 +42,7 @@ typedef struct bench_display
 #if CONFIG_IDF_TARGET_ESP32P4
 static const bench_display_t s_profiles[] = {{20, 2}, {12, 2}, {20, 1}, {24, 2}, {32, 1}};
 #else
-static const bench_display_t s_profiles[] = {{5, 1}, {10, 1}, {16, 1}, {5, 2}, {10, 2}};
+static const bench_display_t s_profiles[] = {{5, 2}, {10, 1}, {16, 1}, {5, 1}, {10, 2}};
 #endif
 static unsigned s_profile;
 static const unsigned s_dma[][2] = {{6, 240}, {4, 240}, {6, 160}, {4, 160}};

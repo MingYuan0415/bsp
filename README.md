@@ -78,7 +78,7 @@ in by the upper-layer runtime product configuration. After
 Display transport configuration is a board-level profile and is not overridden
 through Kconfig. The [S3 display profile](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)
 sets 368 x 448 RGB565, 40 MHz QSPI, a 5-line transfer, a 44-line physical DMA
-limit and queue depth 1, with PSRAM Direct DMA and TE sync disabled. 40 MHz is an empirical
+limit and queue depth 2, with PSRAM Direct DMA and TE sync disabled. 40 MHz is an empirical
 project value, not a rate guaranteed by SH8601A preliminary Table 14; the
 existing 80 MHz comparison showed insufficient benefit. Under ESP-IDF 6.1,
 enabling non-TE Direct DMA has been observed to cause a blue line at the top and
@@ -134,7 +134,7 @@ and must not fall back to this board's backend.
 | SD | SDSPI uses SPI3, MOSI/MISO/CLK are GPIO1/3/2, EXIO7 acts as the active-low CS through a single-pin GPIO wrapper, default 20 MHz | `BSP_CAPABILITY_SD`, `bsp_hal_get_sd()`; mount/unmount and mount-state query |
 | AXP2101 | EXIO5 is the active-low IRQ; polling acknowledges the sampled bits | `BSP_CAPABILITY_POWER`, `bsp_hal_get_power()`; `get_info` and `poll_irq` |
 | PCF85063 | EXIO3 is the active-low RTC_INT; probe preserves STOP, test and hour mode. UTC writes verify calendar bytes while stopped before restarting. Repeating alarms support query and clear | `BSP_CAPABILITY_RTC`, `bsp_hal_get_rtc()`; `alarm_configure/disable/get_status/clear/poll_interrupt` |
-| AMOLED TE | The panel TE is wired to GPIO13, but no valid edges have been detected on hardware so far, so the board profile keeps it disabled. SPI requests 5 lines (3,680 B) at queue depth 1 with PSRAM direct DMA off. Draw-buffer sizing and the render strip policy belong to the display adapter consumer | `bsp_display_port_t.transport` exports QSPI, 40 MHz, 4 data lines, 16 bpp, transfer and DMA line counts; `te` exports only the sync state, GPIO and edge |
+| AMOLED TE | The panel TE is wired to GPIO13, but no valid edges have been detected on hardware so far, so the board profile keeps it disabled. SPI requests 5 lines (3,680 B) at queue depth 2 with PSRAM direct DMA off. Draw-buffer sizing and the render strip policy belong to the display adapter consumer | `bsp_display_port_t.transport` exports QSPI, 40 MHz, 4 data lines, 16 bpp, transfer and DMA line counts; `te` exports only the sync state, GPIO and edge |
 
 The default AXP2101 profile matches the schematic: DCDC1/2/3/4 at
 3.3/0.9/1.2/1.8 V with DCDC5 off; ALDO1/2/3/4 at 3.3/3.3/3.0/1.8 V; BLDO1/2 at
