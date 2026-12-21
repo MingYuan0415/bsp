@@ -127,9 +127,7 @@ static uint8_t _board_imu_gyro_odr(uint32_t requested_hz)
 static float _board_imu_accel_scale(board_imu_accel_range_t range)
 {
     static const float ranges[] = {2.0F, 4.0F, 8.0F, 16.0F};
-    const unsigned index = (unsigned)range;
-    return (index < (sizeof(ranges) / sizeof(ranges[0]))) ?
-           ranges[index] / 32768.0F : 4.0F / 32768.0F;
+    return ranges[(unsigned)range] / 32768.0F;
 }
 
 static float _board_imu_gyro_scale(board_imu_gyro_range_t range)
@@ -138,9 +136,7 @@ static float _board_imu_gyro_scale(board_imu_gyro_range_t range)
     {
         16.0F, 32.0F, 64.0F, 128.0F, 256.0F, 512.0F, 1024.0F,
     };
-    const unsigned index = (unsigned)range;
-    return (index < (sizeof(ranges) / sizeof(ranges[0]))) ?
-           ranges[index] / 32768.0F : 64.0F / 32768.0F;
+    return ranges[(unsigned)range] / 32768.0F;
 }
 
 static bool _board_imu_sample_rate_valid(uint32_t sample_rate_hz)
@@ -297,8 +293,8 @@ esp_err_t board_imu_create(i2c_master_bus_handle_t i2c_bus,
     }
     if (device->config.i2c_address > 0x7FU ||
             !_board_imu_sample_rate_valid(device->config.sample_rate_hz) ||
-            device->config.accel_range > BOARD_IMU_ACCEL_RANGE_16G ||
-            device->config.gyro_range > BOARD_IMU_GYRO_RANGE_1024DPS)
+            (unsigned)device->config.accel_range > BOARD_IMU_ACCEL_RANGE_16G ||
+            (unsigned)device->config.gyro_range > BOARD_IMU_GYRO_RANGE_1024DPS)
     {
         result = ESP_ERR_INVALID_ARG;
         goto cleanup;

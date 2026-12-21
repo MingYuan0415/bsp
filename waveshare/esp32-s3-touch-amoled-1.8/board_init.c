@@ -152,10 +152,7 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
     }
     board_sdspi_config_t sd_config;
     board_sdspi_config_init(&sd_config);
-    if (config->max_files > 0)
-    {
-        sd_config.max_files = config->max_files;
-    }
+    sd_config.max_files = config->max_files;
     if (s_board.sd_card != NULL)
     {
         if (board_sdspi_is_mounted(s_board.sd_card))

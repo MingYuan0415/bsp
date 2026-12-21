@@ -206,13 +206,11 @@ bsp_capabilities_t bsp_get_capabilities(void)
 esp_err_t bsp_get_wakeup_descriptor(bsp_wakeup_descriptor_t *descriptor)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (descriptor == NULL)
     {
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (s_init_state != BSP_INIT_STATE_READY)
     {
         result = ESP_ERR_INVALID_STATE;
@@ -223,10 +221,7 @@ esp_err_t bsp_get_wakeup_descriptor(bsp_wakeup_descriptor_t *descriptor)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -262,7 +257,6 @@ const bsp_display_port_t *bsp_display_get_port(void)
 esp_err_t bsp_display_set_port(const bsp_display_port_t *port)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (port == NULL || port->width == 0 || port->height == 0 ||
             port->panel == NULL || port->panel_io == NULL ||
             port->touch == NULL || port->touch_io == NULL ||
@@ -280,7 +274,6 @@ esp_err_t bsp_display_set_port(const bsp_display_port_t *port)
     }
 
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -290,23 +283,18 @@ esp_err_t bsp_display_set_port(const bsp_display_port_t *port)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
 esp_err_t bsp_display_acquire(const char *owner, bsp_display_lease_t *lease)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (lease == NULL)
     {
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (s_init_state != BSP_INIT_STATE_READY)
     {
         result = ESP_ERR_INVALID_STATE;
@@ -335,10 +323,7 @@ esp_err_t bsp_display_acquire(const char *owner, bsp_display_lease_t *lease)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -411,7 +396,6 @@ bool bsp_display_is_leased(void)
 esp_err_t bsp_hal_register_screen(const bsp_screen_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (!ops || !ops->is_available || !ops->suspend ||
             !ops->resume_prepare || !ops->resume_commit ||
             !ops->is_suspended || !ops->is_suspend_committed ||
@@ -422,7 +406,6 @@ esp_err_t bsp_hal_register_screen(const bsp_screen_ops_t *ops)
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -433,10 +416,7 @@ esp_err_t bsp_hal_register_screen(const bsp_screen_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -452,7 +432,6 @@ const bsp_screen_ops_t *bsp_hal_get_screen(void)
 esp_err_t bsp_hal_register_rtc(const bsp_rtc_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (ops == NULL || ops->is_available == NULL || ops->read == NULL ||
             ops->write == NULL || ops->alarm_configure == NULL ||
             ops->alarm_disable == NULL || ops->alarm_get_status == NULL ||
@@ -461,7 +440,6 @@ esp_err_t bsp_hal_register_rtc(const bsp_rtc_ops_t *ops)
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -472,10 +450,7 @@ esp_err_t bsp_hal_register_rtc(const bsp_rtc_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -491,14 +466,12 @@ const bsp_rtc_ops_t *bsp_hal_get_rtc(void)
 esp_err_t bsp_hal_register_power(const bsp_power_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (ops == NULL || ops->is_available == NULL || ops->get_info == NULL ||
             ops->poll_irq == NULL)
     {
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -509,10 +482,7 @@ esp_err_t bsp_hal_register_power(const bsp_power_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -528,7 +498,6 @@ const bsp_power_ops_t *bsp_hal_get_power(void)
 esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (ops == NULL || ops->is_available == NULL || ops->configure == NULL ||
             ops->read == NULL || ops->set_enabled == NULL ||
             ops->get_data_ready == NULL ||
@@ -538,7 +507,6 @@ esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops)
     }
 
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -549,10 +517,7 @@ esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -568,7 +533,6 @@ const bsp_imu_ops_t *bsp_hal_get_imu(void)
 esp_err_t bsp_hal_register_audio(const bsp_audio_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (ops == NULL || ops->is_available == NULL || ops->configure == NULL ||
             ops->start == NULL || ops->stop == NULL || ops->write == NULL ||
             ops->read == NULL || ops->set_volume == NULL ||
@@ -579,7 +543,6 @@ esp_err_t bsp_hal_register_audio(const bsp_audio_ops_t *ops)
     }
 
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -590,10 +553,7 @@ esp_err_t bsp_hal_register_audio(const bsp_audio_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -609,7 +569,6 @@ const bsp_audio_ops_t *bsp_hal_get_audio(void)
 esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (ops == NULL || ops->is_available == NULL || ops->mount == NULL ||
             ops->unmount == NULL || ops->is_mounted == NULL ||
             ops->get_mount_point == NULL || ops->format == NULL ||
@@ -619,7 +578,6 @@ esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
     }
 
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -630,10 +588,7 @@ esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 
@@ -649,14 +604,12 @@ const bsp_sd_ops_t *bsp_hal_get_sd(void)
 esp_err_t bsp_hal_register_input(const bsp_input_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (!ops || !ops->register_handler || !ops->unregister_handler ||
             !ops->prepare_sleep || !ops->complete_sleep)
     {
         return result;
     }
     taskENTER_CRITICAL(&s_registry_lock);
-    lock_owned = true;
     if (!_bsp_hal_registration_allowed())
     {
         result = ESP_ERR_INVALID_STATE;
@@ -667,10 +620,7 @@ esp_err_t bsp_hal_register_input(const bsp_input_ops_t *ops)
     result = ESP_OK;
 
 exit:
-    if (lock_owned)
-    {
-        taskEXIT_CRITICAL(&s_registry_lock);
-    }
+    taskEXIT_CRITICAL(&s_registry_lock);
     return result;
 }
 

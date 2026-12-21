@@ -287,7 +287,7 @@ static esp_err_t _board_lcd_init(board_context_t *board)
 
 static esp_err_t _board_display_start_scanout(board_context_t *board)
 {
-    if (board == NULL || board->display.port.panel == NULL ||
+    if (board->display.port.panel == NULL ||
             !board->display.rail_on || !board->display.panel_initialized)
     {
         return ESP_ERR_INVALID_STATE;
@@ -609,7 +609,7 @@ static esp_err_t _board_display_init_panel(board_context_t *board)
 static esp_err_t _board_display_prepare_power_impl(board_context_t *board)
 {
     esp_err_t result = ESP_ERR_INVALID_STATE;
-    if (board == NULL || board->io_expander == NULL ||
+    if (board->io_expander == NULL ||
             board->display.port.panel == NULL)
     {
         return result;

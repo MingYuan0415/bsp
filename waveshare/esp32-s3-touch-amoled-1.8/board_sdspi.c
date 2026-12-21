@@ -149,11 +149,6 @@ esp_err_t board_sdspi_mount(const board_sdspi_config_t *config,
     }
     device->config = *config;
     device->io_expander = board_tca9554_get_sd_cs(config->io_expander);
-    if (device->io_expander == NULL)
-    {
-        free(device);
-        return ESP_ERR_INVALID_STATE;
-    }
     s_active_device = device;
     device->restore_cs = true;
     esp_err_t result = board_tca9554_configure_outputs(config->io_expander,

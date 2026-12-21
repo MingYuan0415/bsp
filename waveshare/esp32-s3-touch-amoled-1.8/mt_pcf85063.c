@@ -449,7 +449,6 @@ esp_err_t mt_pcf85063_get_time(mt_pcf85063_t *device, struct tm *timeinfo)
 esp_err_t mt_pcf85063_set_time(mt_pcf85063_t *device, const struct tm *timeinfo)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    bool lock_owned = false;
     if (!device || !timeinfo)
     {
         return result;
@@ -468,7 +467,6 @@ esp_err_t mt_pcf85063_set_time(mt_pcf85063_t *device, const struct tm *timeinfo)
     }
 
     xSemaphoreTake(device->lock, portMAX_DELAY);
-    lock_owned = true;
 
     uint8_t control_1 = 0;
     result = _pcf85063_read_control_1(device, &control_1);
@@ -518,10 +516,7 @@ esp_err_t mt_pcf85063_set_time(mt_pcf85063_t *device, const struct tm *timeinfo)
     }
 
 exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(device->lock);
-    }
+    xSemaphoreGive(device->lock);
     return result;
 }
 

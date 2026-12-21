@@ -139,10 +139,6 @@ static esp_err_t _sd_mount(const bsp_sd_config_t *config)
     {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!_sd_is_available())
-    {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
     board_sdmmc_config_t sd_config;
     board_sdmmc_config_init(&sd_config);
     if (config->max_files > 0)
