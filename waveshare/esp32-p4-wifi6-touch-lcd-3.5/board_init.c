@@ -9,6 +9,7 @@
 #include "board_sd_config.h"
 #include "board_audio.h"
 #include "board_audio_ops.h"
+#include "board_camera.h"
 #include "board_power.h"
 #include "board_sdmmc.h"
 #include "bsp_audio.h"
@@ -255,9 +256,20 @@ static esp_err_t _board_i2c_init(board_context_t *board)
     return i2c_new_master_bus(&bus_config, &board->i2c_bus);
 }
 
+static bool _board_camera_resources_held(void)
+{
+#if defined(MT_BOARD_HAS_CAMERA)
+    return board_camera_has_resources();
+#else
+    return false;
+#endif
+}
+
 static bool _board_has_resources(void)
 {
     return s_board.i2c_bus != NULL ||
+           s_board.camera_initialized ||
+           _board_camera_resources_held() ||
            board_power_has_resources() ||
            s_board.audio_initialized ||
            s_board.sd_card != NULL ||
@@ -306,6 +318,16 @@ static esp_err_t _board_register_interfaces(void)
             return result;
         }
     }
+#if defined(MT_BOARD_HAS_CAMERA)
+    if ((s_board.capabilities & BSP_CAPABILITY_CAMERA) != 0U)
+    {
+        result = bsp_hal_register_camera(board_camera_get_ops());
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+    }
+#endif
 
     const bsp_display_port_t port = s_board.display.port;
     result = board_init_stage_gate(BOARD_INIT_STAGE_DISPLAY_PORT);
@@ -352,6 +374,36 @@ static esp_err_t _board_optional_devices_init(void)
         result = board_audio_deinit();
         s_board.audio_initialized = result != ESP_OK;
     }
+#if defined(MT_BOARD_HAS_CAMERA)
+    /* Optional OV5647 probe: never auto-start streaming and never block BSP. */
+    esp_err_t camera_result =
+        board_init_stage_gate(BOARD_INIT_STAGE_CAMERA);
+    if (camera_result == ESP_OK)
+    {
+        camera_result = board_camera_init(s_board.i2c_bus);
+    }
+    if (camera_result == ESP_OK)
+    {
+        s_board.camera_initialized = true;
+        s_board.capabilities |= BSP_CAPABILITY_CAMERA;
+    }
+    else
+    {
+        LOG_W("camera init failed: %s", esp_err_to_name(camera_result));
+        const esp_err_t cleanup_result = board_camera_deinit();
+        if (cleanup_result != ESP_OK)
+        {
+            LOG_W("camera rollback incomplete: %s",
+                  esp_err_to_name(cleanup_result));
+        }
+        s_board.camera_initialized = false;
+        if (result == ESP_OK && cleanup_result != ESP_OK &&
+                _board_camera_resources_held())
+        {
+            result = cleanup_result;
+        }
+    }
+#endif
     return result;
 }
 
@@ -440,6 +492,15 @@ esp_err_t board_deinit(void)
          * audio, power and I2C resources alive until the handshake succeeds. */
         return result;
     }
+#if defined(MT_BOARD_HAS_CAMERA)
+    /* Release the camera (and stop its users of shared I2C0) before the bus. */
+    result = board_camera_deinit();
+    if (first_error == ESP_OK && result != ESP_OK)
+    {
+        first_error = result;
+    }
+    s_board.camera_initialized = false;
+#endif
     result = board_display_deinit(&s_board);
     if (first_error == ESP_OK && result != ESP_OK)
     {
@@ -471,6 +532,7 @@ esp_err_t board_deinit(void)
         first_error = result;
     }
     if (s_board.i2c_bus != NULL && !board_power_has_resources() &&
+            !_board_camera_resources_held() &&
             !s_board.audio_initialized && s_board.display.port.touch_io == NULL)
     {
         result = i2c_del_master_bus(s_board.i2c_bus);

@@ -14,5 +14,9 @@ dependencies:
     version: "^1.5.0"
     rules:
       - if: "target == esp32p4"
+  espressif/esp_video:
+    version: "2.6.0"
+    rules:
+      - if: "target == esp32p4"
   esp_lcd_touch_ft5x06: "1.1.1"
   espressif/esp_codec_dev: "1.6.2"

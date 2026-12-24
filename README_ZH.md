@@ -2,18 +2,18 @@
 
 # MicroTech BSP
 
-本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8** 和 **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频和 SDMMC 存储；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
+本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8** 和 **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
 
 ## 目录结构
 
-- `include/bsp_hal.h`：公共 HAL，定义生命周期、能力位、显示端口及 screen/input/RTC/power/IMU/audio/SD 操作表。
+- `include/bsp_hal.h`：公共 HAL，定义生命周期、能力位、显示端口及 screen/input/RTC/power/IMU/audio/SD/camera 操作表。
 - `include/bsp_audio.h`：ES8311/NS4150B 音频路径的板级控制 API。
 - `src/`：与具体开发板解耦的事务式 HAL 注册表。
 - `waveshare/common/` 共享输入任务、按键消抖、音频流、电源生命周期、AXP2101 和 FAT 卷管理。引脚、供电配置、IRQ 接线和存储总线由各板后端管理。
 - `waveshare/esp32-s3-touch-amoled-1.8/`：板级引脚、驱动封装和资源初始化/回滚实现。
-- `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`：ESP32-P4 引脚、ST7796 SPI 显示、FT6336 触摸、按键输入、AXP2101 电源、ES8311 音频和 SDMMC 存储。
+- `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`：ESP32-P4 引脚、ST7796 SPI 显示、FT6336 触摸、按键输入、AXP2101 电源、ES8311 音频、SDMMC 存储和可选 OV5647 摄像头后端（`board_camera.c`）。
 - `waveshare/<board>/docs/documents.yaml`：板卡官方资料登记表（来源 URL、版本、获取日期、适用范围和再分发状态）。PDF 默认 `link-only`；合法获取的本地副本放在被 Git 忽略的 `docs-local/`。
-- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI 和 SDMMC 测试。
+- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI、SDMMC 和 P4 摄像头测试。
 - `tests/device/` 包含双板可选的独立基准测试。
 - `XPowersLib/src/`：固定版本的第三方 PMU 库快照。
 
@@ -71,6 +71,7 @@ ESP32-P4-WIFI6-Touch-LCD-3.5 后端持有显示、触摸、按键输入和 AXP21
 | AXP2101 | I2C 地址 `0x34`，SCL8/SDA7、200 kHz。启动轨已为 SoC、C6 和面板供电，因此板级 profile 不重编程轨表，只配置充电（50/200/25 mA、4.1 V）、电池检测、电量计和 IRQ mask。AXP IRQ 未接 P4，状态位通过 I2C 轮询 | `BSP_CAPABILITY_POWER`；`bsp_hal_get_power()`；`board_power_get_info()` / `board_power_poll_irq()` |
 | ES8311 | I2S0：MCLK GPIO13、SCLK GPIO12、DOUT GPIO9、LRCK GPIO10、DIN GPIO11；ES8311 挂在共享 I2C，PA 使能 GPIO53（NS4150B），采集 PGA 36 dB。默认 16 kHz/16-bit 立体声；通过 `esp_codec_dev` 共享 | `BSP_CAPABILITY_AUDIO`；`bsp_hal_get_audio()` |
 | SDMMC | Slot 0、4-bit，默认 20 MHz（`max_freq_khz` 最高 40 MHz）；CLK GPIO43、CMD GPIO44、D0-D3 GPIO39-42；IO 由片内 LDO4 供电；无卡检测脚，由存储服务按需挂载。FATFS 通过 VFS，格式化需显式开启 | `BSP_CAPABILITY_SD`；`bsp_hal_get_sd()` |
+| OV5647（可选） | MIPI-CSI 2 lane，传感器 RAW10 1280 x 960 @ 45 fps，经 ISP 输出 RGB565。SCCB 共用 I2C0（SCL GPIO8 / SDA GPIO7、400 kHz、`init_sccb = false`、reset/pwdn 为 `GPIO_NUM_NC`）；MIPI D-PHY 供电由片内 LDO3 2500 mV 提供（`dont_init_ldo = true`）。`BOARD_INIT_STAGE_CAMERA` 阶段探测获取 LDO3、初始化 esp_video CSI+ISP、打开 `/dev/video0`、检查 `V4L2_CAP_VIDEO_CAPTURE` 与传感器模式，并保持流关闭。缺摄像头或普通探测失败会干净回滚并降级，不阻塞 BSP 就绪；清理失败则保留剩余资源供重试，并可能导致该阶段失败 | `BSP_CAPABILITY_CAMERA`；缺失时能力位清零且 `bsp_hal_get_camera()` 返回 NULL；`board_camera_is_available()` |
 | 唤醒 | GPIO35/49 不是 RTC IO，且 P4 无 GPIO light-sleep 唤醒源。`board_get_wakeup_descriptor()` 返回空，`app_runtime` 跳过 `system_pm_init`，保留 app-manager 的息屏路径 | `bsp_get_wakeup_descriptor()` |
 | 缺失 | 本后端版本无 IMU 和 RTC 能力；`app_runtime` 在能力位缺失时已能降级 | 能力位 |
 
@@ -138,13 +139,30 @@ IDF 6.1 在注销 VFS 路径时销毁 FAT 上下文，因此卷只注销一次�
 
 ## HAL 使用约束
 
-先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU 和音频初始化失败时不会阻止 BSP 就绪，SD 能力表示板卡支持对应的存储总线，消费者仍须处理无卡或挂载失败。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
+先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU、音频初始化失败或摄像头普通探测失败不会阻止 BSP 就绪（摄像头清理错误会保留资源供重试并可能导致初始化失败），SD 能力表示板卡支持对应的存储总线，消费者仍须处理无卡或挂载失败。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
 
 `bsp_display_get_port()` 和 `bsp_hal_get_*()` 返回借用对象；显示端口由 BSP 生命周期所有者
 （`app_runtime`）通过 `bsp_display_acquire()` 独占持有（同一时刻仅一个持有者），其余组件在该租约下消费端口，
 不得自行获取。停机时用 `bsp_display_release_and_deinit()` 原子地释放租约并关闭 BSP，避免释放与
 `bsp_deinit()` 之间被新获取插入；若仍有消费者持有租约，`bsp_deinit()` 返回 `ESP_ERR_INVALID_STATE`
 并记录持有者名称。其余操作表不提供生命周期租约：初始化未完成、反初始化开始后或反初始化完成后不得保留或使用。
+
+可选摄像头（`bsp_hal_get_camera()`、`BSP_CAPABILITY_CAMERA`）只在 `bsp_init()` 期间探测，
+仅在调用 `start()` 后开流。使用前须确认能力位、非空操作表和 `is_available()`，所有消费者停机后再调用
+`bsp_deinit()`；摄像头 API 从不创建或删除共享 I2C0 总线。`start()` 映射 3 个 MMAP buffer 并启动
+1280 x 960 RGB565 流（REQBUFS `ENOMEM` 返回 `ESP_ERR_NO_MEM`，其他失败返回 `ESP_FAIL`，G_FMT 几何或格式不符返回
+`ESP_ERR_INVALID_RESPONSE`）。`acquire_frame()` 借出由 BSP 拥有的帧视图：同一时刻最多一帧未归还
+（重复借用、未开流或停止中返回 `ESP_ERR_INVALID_STATE`），`timeout_ms = 0` 只轮询一次（超时返回
+`ESP_ERR_TIMEOUT`）；带 `V4L2_BUF_FLAG_ERROR` 或字节数非法的帧会被重新入队并返回 `ESP_ERR_INVALID_RESPONSE`。
+`data` 指针与元数据始终归 BSP 所有，仅在对应帧经 `release_frame()` 成功归还前有效（校验 sequence 和指针；
+错误或过期帧返回 `ESP_ERR_INVALID_STATE` 且原借用仍保持）。不得释放或超期保留 `data`；成功归还后帧结构体清零。
+
+`stop()` 置停止请求以取消并发 `acquire_frame()`（其返回 `ESP_ERR_INVALID_STATE`，期间到达的帧会被重新入队），
+并最多等待 200 ms 让已借出帧归还；停止挂起期间仍允许 `release_frame()`。若持有方超时未归还，`stop()` 返回
+`ESP_ERR_TIMEOUT`，不执行 `STREAMOFF` 也不释放 buffer pool，资源继续持有；持有方还帧后须重试 `stop()` 完成
+`STREAMOFF` 与 pool 释放。`STREAMOFF` 或 pool 释放（`VIDIOC_REQBUFS` count 0）失败同样通过再次调用 `stop()` 重试；
+`board_camera_deinit()` 中 close、esp_video deinit 或 LDO 释放失败会保留剩余依赖资源，供后续重试 `board_camera_deinit()`。
+开发板在删除共享 I2C0 总线之前先释放摄像头。
 
 screen 操作只实现板级阶段，不负责同步上层消费者。调用 `suspend()` 前必须停止触摸/显示消费者、暂停渲染 worker，并通过 panel IO 栅栏排空 SPI/DMA。恢复时先调用 `resume_prepare()`，再恢复渲染、强制完整刷新并完成栅栏，最后调用 `resume_commit()` 显示面板和恢复触摸。输入任务休眠按 `prepare_sleep -> complete_sleep` 配对。
 
@@ -163,11 +181,16 @@ ctest --test-dir /tmp/bsp-host --output-on-failure
 该套件覆盖固定显示 transport profile、显示状态/休眠、AXP2101 callback 与默认
 profile、QMI8658C 转换和 EXIO6 轮询、PCF85063 alarm 与 EXIO3、ES8311
 格式/生命周期、TCA9554 并发更新、P4 背光和回滚、输入采样中断和任务握手、
-闹钟恢复，以及 SDSPI 和 SDMMC 挂载、格式化和清理故障注入。本套件自身不演练消费者的显示
+闹钟恢复，以及 SDSPI 和 SDMMC 挂载、格式化和清理故障注入。`board_p4_test` 还以
+`MT_BOARD_HAS_CAMERA=1` 编译 `board_camera.c`，仅对该源文件把 `open`/`close`/`ioctl`/`mmap`/`munmap`
+重定向到 `camera_fakes/` 私有桩（基于 Linux `videodev2.h`，另含 LDO、esp_video 和信号量桩），不覆盖 libc 本身。
+覆盖无设备探测降级与传感器模式错误、`BOARD_INIT_STAGE_CAMERA` 故障注入、能力注册与注册后回滚、I2C0 最后释放、
+正常启停循环、坏帧与超时、重复借用与错还、持帧 stop 超时后归还重试、取帧中取消，以及 REQBUFS/STREAMON/
+STREAMOFF/pool 释放失败重试和 close/video/LDO 分步 deinit 重试与资源平衡。本套件自身不演练消费者的显示
 adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该 adapter 的
 套件负责。
 
-宿主测试不替代硬件验证。显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。
+宿主测试不替代硬件验证。显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。摄像头硬件验证需在接与不接 OV5647 两种情况下启动，确认缺传感器时不阻塞 BSP 初始化且能力位缺省，核对 1280 x 960 RGB565 图像几何/颜色与帧归还，并在共享 I2C 与 SDMMC 工作时重复开流/停流及反初始化。
 
 ## 独立板级基准测试
 

@@ -65,6 +65,7 @@ typedef struct board_context
     i2c_master_bus_handle_t i2c_bus;      /**< Owned I2C bus. */
     board_display_state_t display;        /**< Display state. */
     bool audio_initialized;               /**< ES8311 path state. */
+    bool camera_initialized;              /**< OV5647 CSI probe availability. */
     board_sdmmc_t *sd_card;               /**< Mounted SD card. */
     int sd_max_files;
     size_t sd_allocation_unit;
@@ -107,6 +108,7 @@ typedef enum
     BOARD_INIT_STAGE_AUDIO,
     BOARD_INIT_STAGE_SCREEN_OPS,
     BOARD_INIT_STAGE_DISPLAY_PORT,
+    BOARD_INIT_STAGE_CAMERA,
 } board_init_stage_t;
 
 /**

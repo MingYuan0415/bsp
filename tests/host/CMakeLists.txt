@@ -276,12 +276,18 @@ target_compile_options(board_display_lease_test PRIVATE
 add_test(NAME board_display_lease_test COMMAND board_display_lease_test)
 
 set(P4_BOARD ../../waveshare/esp32-p4-wifi6-touch-lcd-3.5)
-add_executable(board_p4_test board_p4_test.c ../../src/bsp_hal.c
-    ${P4_BOARD}/board_init.c ${P4_BOARD}/board_display.c ${P4_BOARD}/board_input.c)
-target_include_directories(board_p4_test PRIVATE fakes ../../include ${P4_BOARD})
-target_compile_definitions(board_p4_test PRIVATE MT_BOARD_HAS_SD=1)
+add_executable(board_p4_test board_p4_test.c board_camera_test.c
+    camera_fakes/board_camera_fakes.c ../../src/bsp_hal.c
+    ${P4_BOARD}/board_init.c ${P4_BOARD}/board_display.c ${P4_BOARD}/board_input.c
+    ${P4_BOARD}/board_camera.c)
+target_include_directories(board_p4_test PRIVATE camera_fakes fakes ../../include ${P4_BOARD})
+target_compile_definitions(board_p4_test PRIVATE MT_BOARD_HAS_SD=1 MT_BOARD_HAS_CAMERA=1)
 target_compile_features(board_p4_test PRIVATE c_std_11)
 target_compile_options(board_p4_test PRIVATE -Wall -Wextra -Werror)
+# Redirect V4L2 syscalls in the camera backend only; test sources keep libc calls.
+set_source_files_properties(${P4_BOARD}/board_camera.c PROPERTIES
+    COMPILE_DEFINITIONS
+    "open=cam_test_open;close=cam_test_close;ioctl=cam_test_ioctl;mmap=cam_test_mmap;munmap=cam_test_munmap")
 add_test(NAME board_p4_test COMMAND board_p4_test)
 
 add_executable(board_input_test board_input_test.c ../../waveshare/common/board_input_common.c)

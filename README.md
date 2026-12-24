@@ -9,14 +9,16 @@ ESP32-P4-WIFI6-Touch-LCD-3.5**. The S3 backend provides the full HAL for the
 expander, PCF85063 RTC, AXP2101 PMU, QMI8658C IMU, ES8311/NS4150B audio and
 removable SD storage. The P4 backend provides the 320 x 480 ST7796 SPI display,
 FT6336 touch, HOME/POWER keys, AXP2101 power telemetry, ES8311/NS4150B audio
-and SDMMC storage. The radio is not part of this component: the P4 board
+and SDMMC storage, plus an optional OV5647 MIPI-CSI camera probe with ISP
+RGB565 capture. The radio is not part of this component: the P4 board
 reaches Wi-Fi and BLE through the on-board ESP32-C6 over ESP-Hosted SDIO, which
 the root project configures and initializes.
 
 ## Directory Layout
 
 - `include/bsp_hal.h`: public HAL defining the lifecycle, capability bits,
-  display port and the screen/input/RTC/power/IMU/audio/SD operation tables.
+  display port and the screen/input/RTC/power/IMU/audio/SD/camera operation
+  tables.
 - `include/bsp_audio.h`: board-level control API for the ES8311/NS4150B audio
   path.
 - `src/`: board-agnostic transactional HAL registry.
@@ -26,12 +28,13 @@ the root project configures and initializes.
 - `waveshare/esp32-s3-touch-amoled-1.8/`: board pins, driver wrappers and
   resource init/rollback implementation.
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`: ESP32-P4 pins, ST7796 SPI display,
-  FT6336 touch, key input, AXP2101 power, ES8311 audio and SDMMC storage.
+  FT6336 touch, key input, AXP2101 power, ES8311 audio, SDMMC storage and the
+  optional OV5647 camera backend (`board_camera.c`).
 - `waveshare/<board>/docs/documents.yaml`: the board's official document
   registry (source URL, revision, retrieval date, scope and redistribution
   state). PDFs are `link-only` by default; legally obtained local copies live
   under `docs-local/`, which is ignored by Git.
-- `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI and SDMMC tests.
+- `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI, SDMMC and P4 camera tests.
 - `tests/device/` contains an optional standalone benchmark for both boards.
 - `XPowersLib/src/`: pinned snapshot of the third-party PMU library.
 
@@ -109,6 +112,7 @@ and AXP2101 power telemetry:
 | AXP2101 | I2C address `0x34` on SCL8/SDA7 at 200 kHz. The boot rails already power the SoC, C6 and panel, so the board profile leaves the rail table untouched and only configures the charger (50/200/25 mA, 4.1 V), battery detection, fuel gauge and the IRQ mask. The AXP IRQ is not routed to the P4; status bits are polled over I2C | `BSP_CAPABILITY_POWER`; `bsp_hal_get_power()`; `board_power_get_info()` / `board_power_poll_irq()` |
 | ES8311 | I2S0 with MCLK GPIO13, SCLK GPIO12, DOUT GPIO9, LRCK GPIO10, DIN GPIO11; ES8311 on the shared I2C, PA enable on GPIO53 (NS4150B), 36 dB capture PGA. 16 kHz/16-bit stereo by default; the codec is shared through `esp_codec_dev` | `BSP_CAPABILITY_AUDIO`; `bsp_hal_get_audio()` |
 | SDMMC | Slot 0, 4-bit, 20 MHz default (`max_freq_khz` up to 40 MHz); CLK GPIO43, CMD GPIO44, D0-D3 GPIO39-42; IO powered by the on-chip LDO4; no card-detect pin, the storage service mounts on demand. FATFS through VFS, formatting is opt-in | `BSP_CAPABILITY_SD`; `bsp_hal_get_sd()` |
+| OV5647 (optional) | MIPI-CSI 2 lanes, sensor RAW10 1280 x 960 at 45 fps converted by ISP to RGB565. SCCB shares I2C0 (SCL GPIO8 / SDA GPIO7, 400 kHz, `init_sccb = false`, reset/pwdn `GPIO_NUM_NC`); MIPI D-PHY supply is on-chip LDO3 at 2500 mV (`dont_init_ldo = true`). Probe at `BOARD_INIT_STAGE_CAMERA` acquires LDO3, initializes esp_video CSI+ISP, opens `/dev/video0`, checks `V4L2_CAP_VIDEO_CAPTURE` and the sensor mode, and leaves streaming OFF. A missing sensor or ordinary probe failure rolls back cleanly and degrades without blocking BSP readiness; a cleanup error retains the remaining resources for retry and can fail the stage | `BSP_CAPABILITY_CAMERA`; `bsp_hal_get_camera()` returns NULL and the bit is clear when absent; `board_camera_is_available()` |
 | Wake | GPIO35/49 are not RTC-capable and the P4 has no GPIO light-sleep wake source. `board_get_wakeup_descriptor()` reports no source, so `app_runtime` skips `system_pm_init` and keeps the app-manager screen-off path | `bsp_get_wakeup_descriptor()` |
 | Missing | No IMU or RTC capability in this backend revision; `app_runtime` already degrades when those bits are absent | capability bits |
 
@@ -199,8 +203,9 @@ its VFS path, so the volume releases that registration once.
 
 Call `bsp_init()` first, then query capabilities through
 `bsp_get_capabilities()`. Display, touch and input are required for successful
-initialization; a failed RTC, PMU, IMU or audio initialization does not prevent
-the BSP from becoming ready, and the SD capability means the board supports
+initialization; a failed RTC, PMU, IMU or audio initialization and an ordinary
+camera probe failure do not prevent the BSP from becoming ready (camera cleanup
+errors retain resources for retry and can fail initialization), and the SD capability means the board supports
 the storage transport, so consumers must still handle a missing card or a
 failed mount. Check the matching capability bit and `is_available()` before
 using optional features, and call `bsp_deinit()` only after every consumer has
@@ -217,6 +222,35 @@ between the release and `bsp_deinit()`; if any consumer still holds the lease,
 other operation tables offer no lifecycle lease: they must not be retained or
 used before initialization completes, after deinit begins, or after deinit
 completes.
+
+The optional camera (`bsp_hal_get_camera()`, `BSP_CAPABILITY_CAMERA`) probes only
+during `bsp_init()` and starts streaming only when `start()` is called. Check the
+capability bit, a non-NULL operation table and `is_available()` before use, and
+stop all consumers before `bsp_deinit()`; never create or delete the shared I2C0
+bus through the camera API. `start()` maps three MMAP buffers into an RGB565
+1280 x 960 stream (`ESP_ERR_NO_MEM` on buffer/REQBUFS `ENOMEM`, other failures as
+`ESP_FAIL`, unexpected G_FMT geometry/format as `ESP_ERR_INVALID_RESPONSE`).
+`acquire_frame()` borrows one frame view owned by the BSP: at most one frame may
+be outstanding (`ESP_ERR_INVALID_STATE` on a duplicate borrow, while stopped or
+while stopping), `timeout_ms = 0` performs one poll (`ESP_ERR_TIMEOUT` when no
+frame arrives), and a frame flagged `V4L2_BUF_FLAG_ERROR` or with invalid size
+is requeued and reported as `ESP_ERR_INVALID_RESPONSE`. The `data` pointer and
+metadata stay owned by the BSP and are valid only until `release_frame()` returns
+that exact frame (matching sequence and pointer; a wrong or stale frame returns
+`ESP_ERR_INVALID_STATE` and the borrow remains held). Do not free `data` or use
+it after release; successful release clears the frame struct.
+
+`stop()` sets a stop request that cancels a concurrent `acquire_frame()` (it
+returns `ESP_ERR_INVALID_STATE`; an arriving frame is requeued) and waits up to
+200 ms for an outstanding borrowed frame to be returned. `release_frame()` is
+still allowed during a pending stop. If the holder does not return in time,
+`stop()` returns `ESP_ERR_TIMEOUT` without calling `STREAMOFF` or releasing the
+buffer pool, and resources stay owned; after the holder returns the frame, retry
+`stop()` to finish `STREAMOFF` and buffer release. A failed `STREAMOFF` or pool
+release (`VIDIOC_REQBUFS` count 0) is likewise retried by calling `stop()` again;
+failed close, esp_video deinit or LDO release in `board_camera_deinit()` keeps
+the remaining dependent resources for a later `board_camera_deinit()` retry. The
+board releases the camera before deleting the shared I2C0 bus.
 
 The screen operations implement only the board-level phase and do not
 synchronize upper-layer consumers. Before calling `suspend()`, stop the
@@ -246,7 +280,18 @@ The suite covers the fixed display transport profile, display state/sleep, the
 AXP2101 callback and default profile, QMI8658C conversion and EXIO6 polling,
 PCF85063 alarms and EXIO3, ES8311 format/lifecycle, TCA9554 concurrent updates, P4 PWM and rollback,
 input sampling gaps and task handshakes, alarm restoration, and fault injection
-for SDSPI and SDMMC mount, format and cleanup. Its own tests do not exercise the display adapter of a
+for SDSPI and SDMMC mount, format and cleanup. `board_p4_test` also builds
+`board_camera.c` with `MT_BOARD_HAS_CAMERA=1` and, for that source file only,
+maps `open`/`close`/`ioctl`/`mmap`/`munmap` onto private doubles in
+`camera_fakes/` backed by Linux `videodev2.h` plus LDO, esp_video and semaphore
+shims (libc itself is not overridden). It covers optional probe absence and
+mode mismatches, `BOARD_INIT_STAGE_CAMERA` fault injection, capability
+registration and post-registration rollback, release order with I2C0 deleted
+last, start/stop cycles, bad frames and timeout, duplicate borrow and wrong
+release, held-frame stop timeout with return-and-retry, cancellation during
+acquire, REQBUFS/STREAMON/STREAMOFF/pool release failure retries, and step-by-step
+close/video/LDO deinit retries with resource balance. Its own tests do not
+exercise the display adapter of a
 consuming component; that adapter's suite is responsible for the TE-off partial
 path and the transport descriptor mapping it consumes.
 
@@ -256,7 +301,10 @@ requires checking rest values, axes, ODR and INT1; audio requires checking
 record/playback, sample format, volume/mute and PA; SD requires checking card
 insertion, read/write, unmount and failure retry; RTC/PMU/low power requires
 checking alarm/IRQ clearing, battery/VBUS telemetry, charge parameters and
-GPIO0 active-low wake.
+GPIO0 active-low wake. Camera hardware checks require booting with and without
+the OV5647 attached, confirming absent-sensor degradation without blocking BSP
+init, checking 1280 x 960 RGB565 image geometry/colors and frame return, and
+repeating stream start/stop and deinit with the shared I2C bus and SDMMC active.
 
 ## Standalone board benchmark
 

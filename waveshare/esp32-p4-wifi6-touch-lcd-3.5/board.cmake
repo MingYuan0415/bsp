@@ -13,7 +13,7 @@ set(MT_BOARD_DISPLAY_PROFILE "board_display_profile.h")
 set(MT_BOARD_DEFAULT_PRODUCT "p4_reference")
 set(MT_BOARD_DOCUMENTS "docs/documents.yaml")
 set(MT_BOARD_HAL_CAPABILITIES
-    display touch input power audio sd
+    display touch input power audio sd camera
 )
 set(MT_BOARD_SOURCES
     board_init.c
@@ -21,6 +21,7 @@ set(MT_BOARD_SOURCES
     board_input.c
     board_power.c
     board_sdmmc.c
+    board_camera.c
 )
 set(MT_BOARD_PUBLIC_REQUIRES
     esp_lcd
@@ -36,6 +37,8 @@ set(MT_BOARD_PRIVATE_REQUIRES
     esp_driver_spi
     esp_driver_ledc
     esp_codec_dev
+    espressif__esp_video
+    esp_hw_support
     fatfs
     vfs
     sdmmc

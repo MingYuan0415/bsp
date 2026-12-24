@@ -151,6 +151,7 @@ enum
     BSP_CAPABILITY_IMU = (1U << 5),
     BSP_CAPABILITY_AUDIO = (1U << 6),
     BSP_CAPABILITY_SD = (1U << 7),
+    BSP_CAPABILITY_CAMERA = (1U << 8),
 };
 
 /** @brief Logical board keys. */
@@ -303,6 +304,66 @@ typedef struct bsp_sd_ops
      */
     esp_err_t (*get_space)(uint64_t *total_bytes, uint64_t *free_bytes);
 } bsp_sd_ops_t;
+
+/** @brief Camera pixel formats. */
+typedef enum bsp_camera_pixel_format
+{
+    BSP_CAMERA_PIXEL_FORMAT_RGB565 = 0, /**< Native little-endian RGB565. */
+} bsp_camera_pixel_format_t;
+
+/**
+ * @brief Borrowed camera frame owned by the BSP camera driver.
+ *
+ * Valid until release_frame() returns it; a stop request does not invalidate
+ * a borrowed frame until it is released.
+ */
+typedef struct bsp_camera_frame
+{
+    void *data;      /**< Borrowed pixel data; NULL on acquisition failure. */
+    size_t size;     /**< Valid byte count of data. */
+    uint32_t width;  /**< Frame width in pixels. */
+    uint32_t height; /**< Frame height in pixels. */
+    uint32_t stride; /**< Bytes per row. */
+    bsp_camera_pixel_format_t pixel_format; /**< Pixel format of data. */
+    uint32_t sequence; /**< BSP-assigned monotonically increasing frame number. */
+} bsp_camera_frame_t;
+
+/**
+ * @brief Board camera streaming operations.
+ *
+ * Board initialization only probes the camera; start() opens the capture
+ * stream explicitly. Frames are borrowed by a single consumer until
+ * release_frame(); at most one frame may be outstanding at a time.
+ * stop() requests cancellation and wakes acquire_frame() waiters, then waits
+ * for outstanding frames to be returned before cleaning up; if it times out,
+ * resources are kept so stop() can be retried.
+ */
+typedef struct bsp_camera_ops
+{
+    bool (*is_available)(void); /**< Report whether the camera was probed and is usable. */
+    esp_err_t (*start)(void);   /**< Allocate buffers and start the RGB565 stream. */
+    esp_err_t (*stop)(void);    /**< Request stop, await frame return, then release resources. */
+    /**
+     * @brief Dequeue the next frame while streaming is active.
+     *
+     * @param frame receives the borrowed frame view on success.
+     * @param timeout_ms maximum wait in milliseconds; 0 performs one poll.
+     *
+     * @return ESP_OK on success; ESP_ERR_INVALID_ARG for NULL frame;
+     *         ESP_ERR_INVALID_STATE if not streaming, stopping, or a frame is
+     *         still outstanding; ESP_ERR_TIMEOUT when no frame arrived in time.
+     */
+    esp_err_t (*acquire_frame)(bsp_camera_frame_t *frame, uint32_t timeout_ms);
+    /**
+     * @brief Return an acquired frame buffer; allowed while stop() is pending.
+     *
+     * @param frame is a frame previously filled by acquire_frame().
+     *
+     * @return ESP_OK on success; ESP_ERR_INVALID_ARG for NULL frame;
+     *         ESP_ERR_INVALID_STATE when no frame is currently held.
+     */
+    esp_err_t (*release_frame)(bsp_camera_frame_t *frame);
+} bsp_camera_ops_t;
 
 /** @brief Board input registration and sleep-handshake operations. */
 typedef struct bsp_input_ops
@@ -469,6 +530,16 @@ esp_err_t bsp_hal_register_audio(const bsp_audio_ops_t *ops);
 esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops);
 
 /**
+ * @brief Register complete camera operations during BSP initialization.
+ *
+ * @param ops is the complete operation table copied into the registry.
+ *
+ * @return ESP_OK on success; ESP_ERR_INVALID_ARG for an incomplete table;
+ *         ESP_ERR_INVALID_STATE when BSP initialization is not in progress.
+ */
+esp_err_t bsp_hal_register_camera(const bsp_camera_ops_t *ops);
+
+/**
  * @brief Register complete input operations during BSP initialization.
  *
  * @param ops is the operation table copied into the registry.
@@ -521,6 +592,18 @@ const bsp_audio_ops_t *bsp_hal_get_audio(void);
 
 /** @brief Return committed SD operations. */
 const bsp_sd_ops_t *bsp_hal_get_sd(void);
+
+/**
+ * @brief Return committed camera operations.
+ *
+ * @return Borrowed, immutable operation table while the BSP state is
+ *         BSP_INIT_STATE_READY and a camera was registered; NULL otherwise.
+ *
+ * @warning This getter does not acquire a lifecycle lease. Stop all consumers
+ *          before bsp_deinit() begins, and do not retain or invoke the table
+ *          after deinitialization begins.
+ */
+const bsp_camera_ops_t *bsp_hal_get_camera(void);
 
 /**
  * @brief Return committed input operations.

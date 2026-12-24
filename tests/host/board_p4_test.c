@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "board_init.h"
+#include "board_camera.h"
+#include "board_camera_fakes.h"
 #include "board_key.h"
 #include "board_input_common.h"
 #include "board_audio.h"
@@ -42,6 +44,7 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *config, i2c_master_b
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus)
 {
     assert(s_bus && bus == &s_bus && !s_touch_io);
+    assert(!board_camera_has_resources());
     s_bus = false;
     return ESP_OK;
 }
@@ -440,6 +443,7 @@ esp_err_t board_sdmmc_get_space(board_sdmmc_t *device, uint64_t *total_bytes,
 static void _assert_empty(void)
 {
     assert(!s_bus && !s_spi && !s_panel && !s_panel_io && !s_timer && !s_channel && !s_touch && !s_touch_io);
+    assert(!board_camera_has_resources() && bsp_hal_get_camera() == NULL);
 }
 
 static bsp_key_event_t s_events[6];
@@ -486,6 +490,7 @@ static void _test_debounce(void)
 
 int main(void)
 {
+    cam_fake_reset();
     bool active = true;
     assert(board_input_read_power(&active) == ESP_OK && !active);
     s_power_level = 1;
@@ -509,8 +514,16 @@ int main(void)
         }
         _assert_empty();
     }
+    s_failure = BOARD_INIT_STAGE_CAMERA;
+    assert(bsp_init() == ESP_OK);
+    assert((bsp_get_capabilities() & BSP_CAPABILITY_CAMERA) == 0U);
+    assert(bsp_hal_get_camera() == NULL && !board_camera_is_available());
+    assert(bsp_deinit() == ESP_OK);
+    _assert_empty();
     s_failure = -1;
     assert(bsp_init() == ESP_OK);
+    assert((bsp_get_capabilities() & BSP_CAPABILITY_CAMERA) != 0U &&
+           bsp_hal_get_camera() != NULL);
     _test_sd_policy();
     const bsp_screen_ops_t *screen = bsp_hal_get_screen();
     assert(screen != NULL && screen->get_brightness() == UINT8_MAX);
@@ -539,6 +552,8 @@ int main(void)
         assert(bsp_deinit() == ESP_OK);
         _assert_empty();
     }
-    puts("P4 initialization, PWM and rollback passed");
+    board_camera_test_run();
+    _assert_empty();
+    puts("P4 initialization, PWM, camera and rollback passed");
     return 0;
 }

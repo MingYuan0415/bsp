@@ -1,0 +1,6 @@
+#ifndef __BSP_HOST_ESP_VIDEO_DEVICE_H__
+#define __BSP_HOST_ESP_VIDEO_DEVICE_H__
+
+#define ESP_VIDEO_MIPI_CSI_DEVICE_NAME "/dev/video0"
+
+#endif /* __BSP_HOST_ESP_VIDEO_DEVICE_H__ */

@@ -20,6 +20,7 @@ static bsp_input_ops_t  s_input_ops;
 static bsp_imu_ops_t    s_imu_ops;
 static bsp_audio_ops_t  s_audio_ops;
 static bsp_sd_ops_t     s_sd_ops;
+static bsp_camera_ops_t s_camera_ops;
 
 static bool s_screen_valid = false;
 static bool s_rtc_valid    = false;
@@ -28,6 +29,7 @@ static bool s_input_valid  = false;
 static bool s_imu_valid    = false;
 static bool s_audio_valid  = false;
 static bool s_sd_valid     = false;
+static bool s_camera_valid = false;
 
 static bsp_display_port_t s_display_port = {0};
 static bsp_display_lease_t s_display_lease = {0};
@@ -51,6 +53,7 @@ static void _bsp_hal_clear_registry(void)
     memset(&s_imu_ops, 0, sizeof(s_imu_ops));
     memset(&s_audio_ops, 0, sizeof(s_audio_ops));
     memset(&s_sd_ops, 0, sizeof(s_sd_ops));
+    memset(&s_camera_ops, 0, sizeof(s_camera_ops));
     memset(&s_display_port, 0, sizeof(s_display_port));
     memset(&s_display_lease, 0, sizeof(s_display_lease));
     memset(&s_wakeup_descriptor, 0, sizeof(s_wakeup_descriptor));
@@ -61,6 +64,7 @@ static void _bsp_hal_clear_registry(void)
     s_imu_valid = false;
     s_audio_valid = false;
     s_sd_valid = false;
+    s_camera_valid = false;
     s_capabilities = BSP_CAPABILITY_NONE;
 }
 
@@ -597,6 +601,41 @@ const bsp_sd_ops_t *bsp_hal_get_sd(void)
     taskENTER_CRITICAL(&s_registry_lock);
     const bsp_sd_ops_t *ops =
         (s_init_state == BSP_INIT_STATE_READY && s_sd_valid) ? &s_sd_ops : NULL;
+    taskEXIT_CRITICAL(&s_registry_lock);
+    return ops;
+}
+
+esp_err_t bsp_hal_register_camera(const bsp_camera_ops_t *ops)
+{
+    esp_err_t result = ESP_ERR_INVALID_ARG;
+    if (ops == NULL || ops->is_available == NULL || ops->start == NULL ||
+            ops->stop == NULL || ops->acquire_frame == NULL ||
+            ops->release_frame == NULL)
+    {
+        return result;
+    }
+
+    taskENTER_CRITICAL(&s_registry_lock);
+    if (!_bsp_hal_registration_allowed())
+    {
+        result = ESP_ERR_INVALID_STATE;
+        goto exit;
+    }
+    memcpy(&s_camera_ops, ops, sizeof(bsp_camera_ops_t));
+    s_camera_valid = true;
+    result = ESP_OK;
+
+exit:
+    taskEXIT_CRITICAL(&s_registry_lock);
+    return result;
+}
+
+const bsp_camera_ops_t *bsp_hal_get_camera(void)
+{
+    taskENTER_CRITICAL(&s_registry_lock);
+    const bsp_camera_ops_t *ops =
+        (s_init_state == BSP_INIT_STATE_READY && s_camera_valid) ?
+        &s_camera_ops : NULL;
     taskEXIT_CRITICAL(&s_registry_lock);
     return ops;
 }
