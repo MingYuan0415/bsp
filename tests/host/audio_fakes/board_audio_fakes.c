@@ -357,13 +357,24 @@ int esp_codec_dev_set_in_gain(esp_codec_dev_handle_t device, float gain_db)
 int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t device, int volume)
 {
     assert(device == &s_codec_device && volume >= 0 && volume <= 100);
+    if (s_state.codec_volume_failures_remaining > 0U)
+    {
+        --s_state.codec_volume_failures_remaining;
+        return ESP_FAIL;
+    }
+    s_state.codec_volume = (uint8_t)volume;
     return ESP_CODEC_DEV_OK;
 }
 
 int esp_codec_dev_set_out_mute(esp_codec_dev_handle_t device, bool muted)
 {
     assert(device == &s_codec_device);
-    (void)muted;
+    if (s_state.codec_mute_failures_remaining > 0U)
+    {
+        --s_state.codec_mute_failures_remaining;
+        return ESP_FAIL;
+    }
+    s_state.codec_muted = muted;
     return ESP_CODEC_DEV_OK;
 }
 

@@ -49,6 +49,10 @@ typedef struct board_audio_fake_state
     unsigned codec_open_failures_remaining;
     unsigned codec_close_failures_remaining;
     unsigned codec_set_in_gain_failures_remaining;
+    unsigned codec_volume_failures_remaining;
+    unsigned codec_mute_failures_remaining;
+    uint8_t codec_volume;
+    bool codec_muted;
     bool codec_opened;
     bool codec_open_leave_rx_disabled;
     bool codec_close_leave_tx_enabled;

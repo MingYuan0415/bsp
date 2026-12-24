@@ -424,6 +424,36 @@ static void _test_close_success_requires_tx_disabled(void)
     assert(board_audio_deinit() == ESP_OK);
 }
 
+static void test_output_settings_survive_codec_failure(void)
+{
+    board_audio_fakes_reset();
+    board_audio_fake_state_t *fake = board_audio_fakes_state();
+    assert(board_audio_init(&s_i2c_bus) == ESP_OK);
+    _configure_baseline_format();
+    assert(bsp_audio_set_volume(60U) == ESP_OK);
+    assert(bsp_audio_set_mute(true) == ESP_OK);
+    assert(bsp_audio_start() == ESP_OK);
+    assert(fake->codec_volume == 60U && fake->codec_muted);
+
+    fake->codec_volume_failures_remaining = 1U;
+    fake->codec_mute_failures_remaining = 1U;
+    assert(bsp_audio_set_volume(100U) == ESP_FAIL);
+    assert(bsp_audio_set_mute(false) == ESP_FAIL);
+    uint8_t volume = 0U;
+    bool muted = false;
+    assert(bsp_audio_get_volume(&volume) == ESP_OK && volume == 60U);
+    assert(bsp_audio_get_mute(&muted) == ESP_OK && muted);
+    assert(bsp_audio_stop() == ESP_OK);
+    assert(bsp_audio_start() == ESP_OK);
+    assert(fake->codec_volume == 60U && fake->codec_muted);
+    assert(bsp_audio_set_volume(42U) == ESP_OK);
+    assert(bsp_audio_set_mute(false) == ESP_OK);
+    assert(bsp_audio_get_volume(&volume) == ESP_OK && volume == 42U);
+    assert(bsp_audio_get_mute(&muted) == ESP_OK && !muted);
+    assert(bsp_audio_stop() == ESP_OK);
+    assert(board_audio_deinit() == ESP_OK);
+}
+
 int main(void)
 {
     assert(board_audio_deinit() == ESP_OK);
@@ -434,6 +464,7 @@ int main(void)
     _test_effective_default_mclk();
     _test_stop_pa_retry();
     _test_input_gain_failure_rolls_back();
+    test_output_settings_survive_codec_failure();
     _test_partial_codec_open_cleanup_retry();
     _test_deinit_pa_retry();
     _test_i2s_deinit_retry();

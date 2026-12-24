@@ -74,6 +74,9 @@ level digitally. The PCM format, volume, mute and target PA state are passed
 in by the upper-layer runtime product configuration. After
 `board_audio_init()` completes the PA stays off; `bsp_audio_start()` returns
 `ESP_ERR_INVALID_STATE` when `bsp_audio_configure()` has not been called first.
+Before a stream starts, volume and mute setters store the requested values.
+During playback or recording, a failed codec write leaves both readback and
+the next stream start at the last accepted setting.
 
 Display transport configuration is a board-level profile and is not overridden
 through Kconfig. The [S3 display profile](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)

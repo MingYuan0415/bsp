@@ -44,6 +44,8 @@ idf.py -DMT_BOARD=waveshare_esp32_s3_touch_amoled_1_8 \
 PCM 格式、音量、mute 和目标 PA 状态由上层运行时产品配置传入。
 `board_audio_init()` 完成后 PA 保持关闭；未先调用 `bsp_audio_configure()` 时
 `bsp_audio_start()` 返回 `ESP_ERR_INVALID_STATE`。
+音频流启动前，音量和静音设置会保存到配置中。录放期间若编解码器写入失败，
+读回值和下次启动音频流时使用的值均保持为上次成功设置的值。
 
 显示传输配置属于板级 profile，不通过 Kconfig 覆盖。[S3 显示配置](waveshare/esp32-s3-touch-amoled-1.8/board_display_profile.h)固定为
 368 x 448 RGB565、40 MHz QSPI、5 行传输、44 行物理 DMA 上限、队列深度 2，

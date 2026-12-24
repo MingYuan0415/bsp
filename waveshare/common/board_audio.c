@@ -990,11 +990,15 @@ esp_err_t bsp_audio_set_volume(uint8_t percent)
         result = ESP_ERR_INVALID_STATE;
         goto exit;
     }
-    s_audio.volume = percent;
     if (s_audio.started)
     {
         result = _codec_error(esp_codec_dev_set_out_vol(s_audio.codec_device,
             percent));
+    }
+    /* Readback and the next stream start share the last accepted setting. */
+    if (result == ESP_OK)
+    {
+        s_audio.volume = percent;
     }
 
 exit:
@@ -1037,11 +1041,14 @@ esp_err_t bsp_audio_set_mute(bool muted)
         result = ESP_ERR_INVALID_STATE;
         goto exit;
     }
-    s_audio.muted = muted;
     if (s_audio.started)
     {
         result = _codec_error(esp_codec_dev_set_out_mute(s_audio.codec_device,
             muted));
+    }
+    if (result == ESP_OK)
+    {
+        s_audio.muted = muted;
     }
 
 exit:
