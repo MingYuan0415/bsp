@@ -152,6 +152,11 @@ charge-status IRQs enabled.
 
 ## Shared device behavior
 
+Both boards configure and read back the AXP2101 hardware power-off threshold
+of 10 seconds during PMU initialization. A configuration error logs a warning
+and preserves telemetry. The optional `bsp_power_ops_t.power_off` requests
+software shutdown while the PMU and its I2C bus are live.
+
 The input worker blocks after acknowledging sleep and suppresses keys held
 across startup or resume until release. S3 retries failed POWER reads after
 1 s while HOME keeps polling every 20 ms. A gap cancels the press until three

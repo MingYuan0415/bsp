@@ -37,6 +37,7 @@ struct board_tca9554
 static std::array<uint8_t, 256> s_registers;
 static unsigned s_reads;
 static uint8_t s_fail_read;
+static uint8_t s_fail_write;
 static uint8_t s_fail_ack;
 static uint8_t s_arrival;
 static fake_i2c_bus s_i2c_bus;
@@ -93,6 +94,10 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
         s_registers[data[0]] &= ~data[1];
         return s_fail_ack == data[0] ? ESP_FAIL : ESP_OK;
     }
+    if (s_fail_write && data[0] == s_fail_write)
+    {
+        return ESP_FAIL;
+    }
     memcpy(&s_registers[data[0]], &data[1], size - 1U);
     return ESP_OK;
 }
@@ -146,6 +151,8 @@ void vSemaphoreDelete(SemaphoreHandle_t semaphore)
 
 static mt_axp2101_t *_create_board_pmu(void)
 {
+    s_fail_read = 0;
+    s_fail_write = 0;
     s_registers.fill(0);
     s_registers[XPOWERS_AXP2101_IC_TYPE] = XPOWERS_AXP2101_CHIP_ID;
     mt_axp2101_t *device = nullptr;
@@ -240,11 +247,63 @@ static void _test_board_power_cleanup_ownership(void)
     assert(!board_power_has_resources());
 }
 
+static void _test_power_off_register_masking(void)
+{
+    mt_axp2101_t *device = _create_board_pmu();
+    s_registers[XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL] = 0xA3U;
+    s_registers[XPOWERS_AXP2101_PWROFF_EN] = 0xF1U;
+    assert(mt_axp2101_configure_power_off(device) == ESP_OK);
+    assert(s_registers[XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL] == 0xAFU);
+    assert(s_registers[XPOWERS_AXP2101_PWROFF_EN] == 0xF2U);
+
+    s_fail_read = XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL;
+    assert(mt_axp2101_configure_power_off(device) == ESP_FAIL);
+    s_fail_read = XPOWERS_AXP2101_PWROFF_EN;
+    assert(mt_axp2101_configure_power_off(device) == ESP_FAIL);
+    s_fail_read = 0;
+    s_fail_write = XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL;
+    assert(mt_axp2101_configure_power_off(device) == ESP_FAIL);
+    s_fail_write = XPOWERS_AXP2101_PWROFF_EN;
+    assert(mt_axp2101_configure_power_off(device) == ESP_FAIL);
+    s_fail_write = 0;
+
+    s_registers[XPOWERS_AXP2101_COMMON_CONFIG] = 0x54U;
+    assert(mt_axp2101_power_off(device) == ESP_OK);
+    assert(s_registers[XPOWERS_AXP2101_COMMON_CONFIG] == 0x55U);
+    s_fail_read = XPOWERS_AXP2101_COMMON_CONFIG;
+    assert(mt_axp2101_power_off(device) == ESP_FAIL);
+    s_fail_read = 0;
+    s_fail_write = XPOWERS_AXP2101_COMMON_CONFIG;
+    assert(mt_axp2101_power_off(device) == ESP_FAIL);
+    s_fail_write = 0;
+    assert(mt_axp2101_destroy(device) == ESP_OK);
+}
+
+static void _test_board_power_long_press_fallback(void)
+{
+    s_registers.fill(0);
+    s_registers[XPOWERS_AXP2101_IC_TYPE] = XPOWERS_AXP2101_CHIP_ID;
+    s_fail_write = XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL;
+    assert(board_power_init(&s_i2c_bus) == ESP_OK);
+    assert(board_power_is_available());
+
+    bsp_power_info_t info = {};
+    s_fail_write = 0;
+    assert(board_power_get_info(&info) == ESP_OK);
+
+    s_registers[XPOWERS_AXP2101_COMMON_CONFIG] = 0x40U;
+    assert(board_power_off() == ESP_OK);
+    assert(s_registers[XPOWERS_AXP2101_COMMON_CONFIG] == 0x41U);
+    assert(board_power_deinit() == ESP_OK);
+}
+
 int main(void)
 {
     _test_power_snapshot();
     _test_board_irq_status_byte_order();
     _test_board_precharge_range();
     _test_board_power_cleanup_ownership();
+    _test_power_off_register_masking();
+    _test_board_power_long_press_fallback();
     return 0;
 }

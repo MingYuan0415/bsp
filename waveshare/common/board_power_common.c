@@ -4,10 +4,12 @@
  *         bsp_power_info_t for the board-level operation table.
  */
 
+#define DBG_TAG "board_power"
 #include "board_power.h"
 
 #include "esp_err.h"
 #include "mt_axp2101.h"
+#include "mt_log.h"
 
 static mt_axp2101_t         *s_pmu      = NULL;
 static bool                  s_profile_applied = false;
@@ -103,9 +105,24 @@ esp_err_t board_power_init(i2c_master_bus_handle_t i2c_bus)
             return result;
         }
         s_profile_applied = true;
+
+        esp_err_t off_result = mt_axp2101_configure_power_off(s_pmu);
+        if (off_result != ESP_OK)
+        {
+            LOG_W("configure 10s long press power off failed: %d", off_result);
+        }
     }
 
     return result;
+}
+
+esp_err_t board_power_off(void)
+{
+    if (s_pmu == NULL || !mt_axp2101_is_ready(s_pmu))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return mt_axp2101_power_off(s_pmu);
 }
 
 esp_err_t board_power_deinit(void)

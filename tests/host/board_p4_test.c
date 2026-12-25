@@ -241,6 +241,11 @@ bool board_power_has_resources(void)
     return false;
 }
 
+esp_err_t board_power_off(void)
+{
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 bool board_power_is_available(void)
 {
     return false;

@@ -247,6 +247,7 @@ typedef struct bsp_power_ops
     bool (*is_available)(void); /**< Report PMU availability. */
     esp_err_t (*get_info)(bsp_power_info_t *info); /**< Read telemetry. */
     esp_err_t (*poll_irq)(uint32_t *status); /**< Consume latched PMU IRQs. */
+    esp_err_t (*power_off)(void); /**< Optional; request a PMU shutdown while I2C is live. */
 } bsp_power_ops_t;
 
 /** @brief Board IMU operations. */

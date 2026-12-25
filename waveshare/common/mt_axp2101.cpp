@@ -970,3 +970,72 @@ esp_err_t mt_axp2101_set_irq_mask(mt_axp2101_t *device, uint32_t mask)
     xSemaphoreGive(device->lock);
     return result;
 }
+
+static esp_err_t _mt_axp2101_update_register_bits(mt_axp2101_t *device,
+        uint8_t address,
+        uint8_t mask,
+        uint8_t bits)
+{
+    uint8_t value = 0U;
+    esp_err_t result = _mt_axp2101_read_register_byte(device, address, &value);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    value = static_cast<uint8_t>((value & ~mask) | (bits & mask));
+    return _mt_axp2101_write_register_byte(device, address, value);
+}
+
+esp_err_t mt_axp2101_configure_power_off(mt_axp2101_t *device)
+{
+    if (device == nullptr || device->lock == nullptr || !device->initialized ||
+            s_callback_device != device)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    xSemaphoreTake(device->lock, portMAX_DELAY);
+    device->last_io_error = ESP_OK;
+    esp_err_t result = _mt_axp2101_update_register_bits(
+                           device, XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL, 0x0CU, 0x0CU);
+    if (result == ESP_OK)
+    {
+        result = _mt_axp2101_update_register_bits(
+                     device, XPOWERS_AXP2101_PWROFF_EN, 0x03U, 0x02U);
+    }
+    if (result == ESP_OK)
+    {
+        uint8_t level_ctrl = 0U;
+        uint8_t off_en = 0U;
+        result = _mt_axp2101_read_register_byte(
+                     device, XPOWERS_AXP2101_IRQ_OFF_ON_LEVEL_CTRL, &level_ctrl);
+        if (result == ESP_OK)
+        {
+            result = _mt_axp2101_read_register_byte(
+                         device, XPOWERS_AXP2101_PWROFF_EN, &off_en);
+        }
+        if (result == ESP_OK &&
+                ((level_ctrl & 0x0CU) != 0x0CU || (off_en & 0x03U) != 0x02U))
+        {
+            result = ESP_FAIL;
+        }
+    }
+    xSemaphoreGive(device->lock);
+    return result;
+}
+
+esp_err_t mt_axp2101_power_off(mt_axp2101_t *device)
+{
+    if (device == nullptr || device->lock == nullptr || !device->initialized ||
+            s_callback_device != device)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    xSemaphoreTake(device->lock, portMAX_DELAY);
+    device->last_io_error = ESP_OK;
+    esp_err_t result = _mt_axp2101_update_register_bits(
+                           device, XPOWERS_AXP2101_COMMON_CONFIG, 0x01U, 0x01U);
+    xSemaphoreGive(device->lock);
+    return result;
+}

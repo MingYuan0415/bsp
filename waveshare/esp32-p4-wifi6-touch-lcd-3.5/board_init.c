@@ -126,6 +126,7 @@ static const bsp_power_ops_t s_power_ops =
     .is_available = board_power_is_available,
     .get_info = board_power_get_info,
     .poll_irq = _power_poll_irq,
+    .power_off = board_power_off,
 };
 
 static bool _sd_is_available(void)

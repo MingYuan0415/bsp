@@ -193,6 +193,29 @@ esp_err_t mt_axp2101_get_irq_status(mt_axp2101_t *device, uint32_t *status);
 esp_err_t mt_axp2101_clear_irq_status(mt_axp2101_t *device);
 esp_err_t mt_axp2101_set_irq_mask(mt_axp2101_t *device, uint32_t mask);
 
+/**
+ * @brief Configure and verify 10-second long-press hardware power off.
+ *
+ * Programs IRQ_OFF_ON_LEVEL_CTRL bits 3:2 to 3 and PWROFF_EN bits 1:0 to 2
+ * while preserving the other bits of both registers.
+ *
+ * @param device is the initialized PMU instance.
+ *
+ * @return ESP_OK on success; otherwise an ESP-IDF error.
+ */
+esp_err_t mt_axp2101_configure_power_off(mt_axp2101_t *device);
+
+/**
+ * @brief Power off the board via the PMU common configuration register.
+ *
+ * Sets COMMON_CONFIG bit 0 while preserving the other bits.
+ *
+ * @param device is the initialized PMU instance.
+ *
+ * @return ESP_OK on success; otherwise an ESP-IDF error.
+ */
+esp_err_t mt_axp2101_power_off(mt_axp2101_t *device);
+
 #ifdef __cplusplus
 }
 #endif

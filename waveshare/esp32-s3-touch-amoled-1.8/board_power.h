@@ -27,6 +27,13 @@ esp_err_t board_power_init(i2c_master_bus_handle_t i2c_bus);
  */
 esp_err_t board_power_deinit(void);
 
+/**
+ * @brief Power off the board through the AXP2101 PMU.
+ *
+ * @return ESP_OK on success; otherwise an ESP-IDF error.
+ */
+esp_err_t board_power_off(void);
+
 /** @brief Report whether the AXP2101 instance is ready. */
 bool board_power_is_available(void);
 
