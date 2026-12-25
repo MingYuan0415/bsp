@@ -18,6 +18,10 @@
 
 #include "board_camera.h"
 #include "bsp_hal.h"
+#ifdef MT_CAMERA_PROBE
+    #include "camera_probe.h"
+    #include "esp_video_isp_ioctl.h"
+#endif
 
 #define DBG_TAG "board_camera"
 #include "mt_log.h"
@@ -357,6 +361,18 @@ static esp_err_t _camera_acquire_frame(bsp_camera_frame_t *frame,
     _board_camera_unlock();
 
     esp_err_t result = ESP_ERR_TIMEOUT;
+#ifdef MT_CAMERA_PROBE
+    int target = camera_probe_take_target();
+    if (target > 0)
+    {
+        struct v4l2_ext_control control = {.id = V4L2_CID_EXPOSURE, .value = target};
+        struct v4l2_ext_controls controls =
+        {
+            .ctrl_class = V4L2_CID_CAMERA_CLASS, .count = 1, .controls = &control,
+        };
+        camera_probe_target_result(ioctl(fd, VIDIOC_S_EXT_CTRLS, &controls) == 0);
+    }
+#endif
     const TickType_t start_tick = xTaskGetTickCount();
     TickType_t max_ticks = pdMS_TO_TICKS(timeout_ms);
     if (timeout_ms > 0U && max_ticks == 0U)
@@ -701,3 +717,51 @@ esp_err_t board_camera_deinit(void)
     }
     return ESP_OK;
 }
+
+#ifdef MT_CAMERA_PROBE
+bool camera_probe_isp(int red, int blue, int contrast, int saturation)
+{
+    _board_camera_lock();
+    bool ok = false;
+    int fd = -1;
+    if (!s_cam.streaming || s_cam.stop_requested)
+    {
+        goto exit;
+    }
+    fd = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+    if (fd < 0)
+    {
+        goto exit;
+    }
+    esp_video_isp_wb_t wb =
+    {
+        .enable = true, .red_gain = red / 1000.0f, .blue_gain = blue / 1000.0f,
+    };
+    struct v4l2_ext_control ctrl[] =
+    {
+        {.id = V4L2_CID_USER_ESP_ISP_WB, .p_u8 = (uint8_t *)&wb, .size = sizeof(wb)},
+        {.id = V4L2_CID_CONTRAST, .value = contrast},
+        {.id = V4L2_CID_SATURATION, .value = saturation},
+    };
+    struct v4l2_ext_controls controls =
+    {
+        .ctrl_class = V4L2_CTRL_CLASS_USER, .count = 3, .controls = ctrl,
+    };
+    ok = (red == 0 || ioctl(fd, VIDIOC_S_EXT_CTRLS, &controls) == 0) &&
+         ioctl(fd, VIDIOC_G_EXT_CTRLS, &controls) == 0;
+    if (ok)
+    {
+        LOG_I("isp wb=%d r=%d b=%d c=%d s=%d", wb.enable,
+              (int)(wb.red_gain * 1000), (int)(wb.blue_gain * 1000),
+              (int)ctrl[1].value, (int)ctrl[2].value);
+    }
+
+exit:
+    if (fd >= 0)
+    {
+        close(fd);
+    }
+    _board_camera_unlock();
+    return ok;
+}
+#endif
