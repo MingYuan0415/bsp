@@ -197,6 +197,19 @@ esp_err_t i2s_channel_get_info(i2s_chan_handle_t channel,
     return ESP_OK;
 }
 
+esp_err_t i2s_channel_enable(i2s_chan_handle_t channel)
+{
+    const unsigned index = _channel_index(channel);
+    assert(s_state.i2s_allocated[index] && !s_state.i2s_enabled[index]);
+    ++s_state.i2s_enable_calls;
+    if (s_state.fail_i2s_enable_call == s_state.i2s_enable_calls)
+    {
+        return ESP_FAIL;
+    }
+    s_state.i2s_enabled[index] = true;
+    return ESP_OK;
+}
+
 esp_err_t i2s_channel_disable(i2s_chan_handle_t channel)
 {
     const unsigned index = _channel_index(channel);
@@ -253,6 +266,8 @@ const audio_codec_ctrl_if_t *audio_codec_new_i2c_ctrl(
     audio_codec_i2c_cfg_t *config)
 {
     assert(config != NULL && config->bus_handle != NULL);
+    assert(config->clock_speed_hz == 400000);
+    ++s_state.ctrl_create_calls;
     s_state.codec_ctrl_address = config->addr;
     return (const audio_codec_ctrl_if_t *)&s_ctrl_interface;
 }
@@ -307,6 +322,8 @@ int esp_codec_dev_open(esp_codec_dev_handle_t device,
                        esp_codec_dev_sample_info_t *format)
 {
     assert(device == &s_codec_device && format != NULL);
+    assert(s_state.i2s_enabled[BOARD_AUDIO_FAKE_TX_CHANNEL] &&
+           s_state.i2s_enabled[BOARD_AUDIO_FAKE_RX_CHANNEL]);
     ++s_state.codec_open_calls;
     if (s_state.codec_opened)
     {
@@ -387,6 +404,7 @@ int audio_codec_delete_codec_if(const audio_codec_if_t *interface)
 int audio_codec_delete_ctrl_if(const audio_codec_ctrl_if_t *interface)
 {
     assert(interface == (const audio_codec_ctrl_if_t *)&s_ctrl_interface);
+    ++s_state.ctrl_delete_calls;
     return ESP_CODEC_DEV_OK;
 }
 

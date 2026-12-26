@@ -157,6 +157,14 @@ of 10 seconds during PMU initialization. A configuration error logs a warning
 and preserves telemetry. The optional `bsp_power_ops_t.power_off` requests
 software shutdown while the PMU and its I2C bus are live.
 
+Both boards use 400 kHz for ES8311 control to shorten the startup register
+burst on the shared I2C bus. The BSP reuses the control handle from first
+use to audio deinitialization so track changes can release I2S resources
+while a sensor owns the bus. The BSP starts both I2S channels with the PA off
+before opening the codec. The codec driver stops both channels to configure
+the format. The BSP verifies TX and RX are running before applying the PA
+setting and disables only running channels during rollback.
+
 The input worker blocks after acknowledging sleep and suppresses keys held
 across startup or resume until release. S3 retries failed POWER reads after
 1 s while HOME keeps polling every 20 ms. A gap cancels the press until three
@@ -168,7 +176,9 @@ discards ownership even when the same handler and context register again.
 
 On S3, TCA9554 direction and output
 updates share a device mutex. After a write error the next update reads both
-registers back. The CS wrapper maps its single pin to EXIO7.
+registers back. The CS wrapper maps its single pin to EXIO7. Input level
+sampling retries a bus timeout once, releasing the mutex between attempts.
+Output updates and PMU IRQ acknowledgement remain single attempts.
 
 PCF85063 checks the calendar and clock mode under the same lock before arming
 an alarm. STOP, OS, test mode, 12-hour mode and invalid dates prevent arming

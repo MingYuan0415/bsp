@@ -17,9 +17,11 @@
 #define TEST_INIT_ATTEMPTS         (10U)
 #define TEST_TRANSACTION_CAPACITY  (32U)
 
+#define TEST_REG_INPUT             (0x00U)
 #define TEST_REG_OUTPUT            (0x01U)
 #define TEST_REG_DIRECTION         (0x03U)
 #define TEST_REGISTER_DEFAULT      (0xFFU)
+#define TEST_INPUT_LEVELS          (0x5AU)
 
 struct fake_i2c_bus
 {
@@ -57,6 +59,7 @@ typedef struct test_state
     size_t transfer_result_index;
     test_transaction_t transactions[TEST_TRANSACTION_CAPACITY];
     size_t transaction_count;
+    size_t receive_count;
     uint8_t regs[4];
     bool stress;
     uint16_t device_address;
@@ -87,6 +90,7 @@ static void _test_reset_transfer_observation(void)
     s_test.transfer_result_index = 0U;
     memset(s_test.transactions, 0, sizeof(s_test.transactions));
     s_test.transaction_count = 0U;
+    s_test.receive_count = 0U;
     s_test.delay_calls = 0U;
     s_test.delayed_ticks = 0U;
 }
@@ -163,7 +167,12 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
     assert(write_size == 1U && read_data != NULL && read_size == 1U);
     assert(timeout_ms == TEST_I2C_TIMEOUT_MS);
     assert(s_test.semaphore.locked);
-    *read_data = s_test.regs[write_data[0]];
+    ++s_test.receive_count;
+    *read_data = s_test.regs[write_data[0]]; /* Even a failed read can modify the buffer. */
+    if (s_test.transfer_result_index < s_test.transfer_result_count)
+    {
+        return s_test.transfer_results[s_test.transfer_result_index++];
+    }
     return ESP_OK;
 }
 
@@ -337,6 +346,37 @@ static void _test_runtime_reset_remains_single_attempt(void)
     assert(board_tca9554_destroy(device) == ESP_OK);
 }
 
+static void _test_read_input_timeout(void)
+{
+    _test_reset();
+    struct fake_i2c_bus bus = {.valid = true};
+    board_tca9554_t *device = _test_create(&bus);
+    s_test.regs[TEST_REG_INPUT] = TEST_INPUT_LEVELS;
+    _test_reset_transfer_observation();
+
+    _test_queue_transfer_result(ESP_ERR_TIMEOUT);
+    _test_queue_transfer_result(ESP_OK);
+    uint8_t value = 0U;
+    assert(board_tca9554_read_inputs(device, &value) == ESP_OK);
+    assert(value == TEST_INPUT_LEVELS);
+    assert(s_test.receive_count == 2U);
+
+    _test_queue_transfer_result(ESP_ERR_TIMEOUT);
+    _test_queue_transfer_result(ESP_ERR_TIMEOUT);
+    value = 0xA5U;
+    assert(board_tca9554_read_inputs(device, &value) == ESP_ERR_TIMEOUT);
+    assert(value == 0xA5U);
+    assert(s_test.receive_count == 4U);
+
+    _test_queue_transfer_result(ESP_ERR_INVALID_RESPONSE);
+    assert(board_tca9554_read_inputs(device, &value) == ESP_ERR_INVALID_RESPONSE);
+    assert(value == 0xA5U);
+    assert(s_test.receive_count == 5U);
+    assert(s_test.transaction_count == 0U);
+    assert(s_test.delay_calls == 0U);
+    assert(board_tca9554_destroy(device) == ESP_OK);
+}
+
 static void _test_cleanup_failure_preserves_partial_handle(void)
 {
     _test_reset();
@@ -411,6 +451,7 @@ int main(void)
     _test_persistent_nack_exhausts_and_cleans_up();
     _test_non_transient_error_is_not_retried();
     _test_runtime_reset_remains_single_attempt();
+    _test_read_input_timeout();
     _test_cleanup_failure_preserves_partial_handle();
     printf("board_tca9554 tests passed\n");
     return 0;

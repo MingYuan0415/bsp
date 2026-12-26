@@ -14,6 +14,7 @@ typedef struct audio_codec_i2c_cfg
     uint8_t port;
     uint8_t addr;
     void *bus_handle;
+    int clock_speed_hz;
 } audio_codec_i2c_cfg_t;
 
 typedef struct audio_codec_i2s_cfg

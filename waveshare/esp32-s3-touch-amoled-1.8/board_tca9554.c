@@ -39,25 +39,34 @@ static board_tca9554_t *_board_tca9554_from_base(esp_io_expander_handle_t handle
     return (board_tca9554_t *)((uint8_t *)handle - offsetof(board_tca9554_t, base));
 }
 
-static esp_err_t _board_tca9554_read_register(board_tca9554_t *device,
-        uint8_t address,
-        uint8_t *value)
+esp_err_t board_tca9554_read_inputs(board_tca9554_t *device, uint8_t *value)
 {
-    esp_err_t result = ESP_ERR_INVALID_ARG;
     if (device == NULL || device->i2c_device == NULL || value == NULL)
     {
-        return result;
+        return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(device->lock, portMAX_DELAY);
-    result = i2c_master_transmit_receive(device->i2c_device,
-                                         &address,
-                                         sizeof(address),
-                                         value,
-                                         sizeof(*value),
-                                         BOARD_TCA9554_I2C_TIMEOUT_MS);
-    xSemaphoreGive(device->lock);
-
+    /* On IDF 6.1 a synchronous transfer can time out waiting for the shared
+     * bus. Retry only the level sample and let SD CS updates run in between. */
+    const uint8_t address = BOARD_TCA9554_REG_INPUT;
+    uint8_t levels;
+    esp_err_t result;
+    for (unsigned attempt = 0U; attempt < 2U; ++attempt)
+    {
+        xSemaphoreTake(device->lock, portMAX_DELAY);
+        result = i2c_master_transmit_receive(device->i2c_device, &address,
+                                             sizeof(address), &levels, sizeof(levels),
+                                             BOARD_TCA9554_I2C_TIMEOUT_MS);
+        xSemaphoreGive(device->lock);
+        if (result != ESP_ERR_TIMEOUT)
+        {
+            break;
+        }
+    }
+    if (result == ESP_OK)
+    {
+        *value = levels;
+    }
     return result;
 }
 
@@ -100,11 +109,6 @@ static esp_err_t _write_locked(board_tca9554_t *device, uint8_t reg, uint8_t val
         device->output = value;
     }
     return result;
-}
-
-esp_err_t board_tca9554_read_inputs(board_tca9554_t *device, uint8_t *value)
-{
-    return _board_tca9554_read_register(device, BOARD_TCA9554_REG_INPUT, value);
 }
 
 static esp_err_t _update(board_tca9554_t *device, uint8_t mask,

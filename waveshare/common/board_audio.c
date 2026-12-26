@@ -30,6 +30,7 @@
  */
 #define BOARD_AUDIO_MIC_GAIN_DB (36)
 #define BOARD_AUDIO_I2C_PORT (0)
+#define BOARD_AUDIO_I2C_SPEED_HZ (400000)
 #define BOARD_AUDIO_DEFAULT_MCLK_MULTIPLE (256U)
 #define BOARD_AUDIO_CODEC_PA_REVERTED (false)
 #define BOARD_AUDIO_CODEC_PA_VOLTAGE (3.3f)
@@ -151,8 +152,7 @@ static i2s_std_config_t _make_i2s_config(const bsp_audio_config_t *config)
 static bool _audio_has_stream_resources_locked(void)
 {
     return s_audio.tx_channel != NULL || s_audio.rx_channel != NULL ||
-           s_audio.data_if != NULL ||
-           s_audio.ctrl_if != NULL || s_audio.gpio_if != NULL ||
+           s_audio.data_if != NULL || s_audio.gpio_if != NULL ||
            s_audio.codec_if != NULL || s_audio.codec_device != NULL;
 }
 
@@ -265,15 +265,6 @@ static esp_err_t _destroy_codec_locked(void)
         }
         s_audio.gpio_if = NULL;
     }
-    if (s_audio.ctrl_if != NULL)
-    {
-        esp_err_t result = _codec_error(audio_codec_delete_ctrl_if(s_audio.ctrl_if));
-        if (first_error == ESP_OK && result != ESP_OK)
-        {
-            first_error = result;
-        }
-        s_audio.ctrl_if = NULL;
-    }
     return first_error;
 }
 
@@ -337,16 +328,23 @@ static esp_err_t _stop_audio_locked(void)
 
 static esp_err_t _create_codec_locked(void)
 {
-    audio_codec_i2c_cfg_t i2c_config =
-    {
-        .port = BOARD_AUDIO_I2C_PORT,
-        .addr = ES8311_CODEC_DEFAULT_ADDR,
-        .bus_handle = s_audio.i2c_bus,
-    };
-    s_audio.ctrl_if = audio_codec_new_i2c_ctrl(&i2c_config);
+    /* IDF refuses to remove an I2C device during another transfer on the
+     * shared bus. Keep the control handle until board audio deinit. */
     if (s_audio.ctrl_if == NULL)
     {
-        return ESP_ERR_NO_MEM;
+        audio_codec_i2c_cfg_t i2c_config =
+        {
+            .port = BOARD_AUDIO_I2C_PORT,
+            .addr = ES8311_CODEC_DEFAULT_ADDR,
+            .bus_handle = s_audio.i2c_bus,
+            /* Keep the ES8311 register burst short on the shared sensor bus. */
+            .clock_speed_hz = BOARD_AUDIO_I2C_SPEED_HZ,
+        };
+        s_audio.ctrl_if = audio_codec_new_i2c_ctrl(&i2c_config);
+        if (s_audio.ctrl_if == NULL)
+        {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
     s_audio.gpio_if = audio_codec_new_gpio();
@@ -419,7 +417,19 @@ static esp_err_t _init_i2s_locked(void)
         return result;
     }
     result = i2s_channel_init_std_mode(s_audio.rx_channel, &standard_config);
-    return result;
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+
+    /* Supply the codec clocks with the PA off. esp_codec_dev stops both
+     * running channels to apply the stream format during open. */
+    result = i2s_channel_enable(s_audio.tx_channel);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    return i2s_channel_enable(s_audio.rx_channel);
 }
 
 static esp_err_t _create_stream_resources_locked(void)
@@ -529,6 +539,15 @@ static esp_err_t _cleanup_audio_locked(void)
     esp_err_t first_error = _release_stream_resources_locked();
     if (!_audio_has_stream_resources_locked())
     {
+        if (s_audio.ctrl_if != NULL)
+        {
+            esp_err_t result = _codec_error(audio_codec_delete_ctrl_if(s_audio.ctrl_if));
+            if (first_error == ESP_OK && result != ESP_OK)
+            {
+                first_error = result;
+            }
+            s_audio.ctrl_if = NULL;
+        }
         s_audio.i2c_bus = NULL;
     }
     s_audio.initialized = false;

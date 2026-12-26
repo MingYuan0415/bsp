@@ -91,6 +91,33 @@ static void _test_i2s_init_rollback(void)
     assert(fake->mutex_delete_calls == 3U);
 }
 
+static void _test_i2s_enable_rollback(unsigned failed_call)
+{
+    board_audio_fakes_reset();
+    board_audio_fake_state_t *fake = board_audio_fakes_state();
+    assert(board_audio_init(&s_i2c_bus) == ESP_OK);
+    _configure_baseline_format();
+    fake->fail_i2s_enable_call = failed_call;
+
+    assert(bsp_audio_start() == ESP_FAIL);
+    assert(bsp_audio_is_available());
+    assert(!bsp_audio_is_started());
+    assert(fake->i2s_enable_calls == failed_call);
+    assert(fake->i2s_disable_calls == failed_call - 1U);
+    assert(fake->i2s_delete_calls == 2U);
+    assert(fake->codec_open_calls == 0U);
+    assert(fake->gpio_low_calls == 1U);
+    assert(fake->gpio_high_calls == 0U);
+    _assert_stream_resources_released(fake);
+
+    assert(bsp_audio_start() == ESP_OK);
+    assert(fake->i2s_enable_calls == failed_call + 2U);
+    _read_audio_sample();
+    assert(bsp_audio_stop() == ESP_OK);
+    _assert_stream_resources_released(fake);
+    assert(board_audio_deinit() == ESP_OK);
+}
+
 static void _test_format_and_lifecycle(void)
 {
     board_audio_fakes_reset();
@@ -354,6 +381,8 @@ static void _test_two_start_read_stop_cycles(void)
         assert(bsp_audio_stop() == ESP_OK);
         assert(!bsp_audio_is_started());
         assert(bsp_audio_is_available());
+        assert(fake->ctrl_create_calls == 1U);
+        assert(fake->ctrl_delete_calls == 0U);
         assert(fake->codec_delete_calls == cycle);
         assert(fake->data_delete_calls == cycle);
         assert(fake->i2s_delete_calls == cycle * 2U);
@@ -365,6 +394,7 @@ static void _test_two_start_read_stop_cycles(void)
     assert(fake->i2s_read_calls == 2U);
     assert(fake->i2s_get_info_calls == 8U);
     assert(board_audio_deinit() == ESP_OK);
+    assert(fake->ctrl_delete_calls == 1U);
 }
 
 static void _test_open_success_requires_rx_enabled(void)
@@ -459,6 +489,8 @@ int main(void)
     assert(board_audio_deinit() == ESP_OK);
     _test_partial_mutex_failure();
     _test_i2s_init_rollback();
+    _test_i2s_enable_rollback(1U);
+    _test_i2s_enable_rollback(2U);
     _test_format_and_lifecycle();
     _test_configure_between_cycles();
     _test_effective_default_mclk();

@@ -34,6 +34,8 @@ typedef struct board_audio_fake_state
     unsigned i2s_slot_reconfig_calls;
     unsigned fail_i2s_slot_reconfig_call;
     unsigned i2s_get_info_calls;
+    unsigned i2s_enable_calls;
+    unsigned fail_i2s_enable_call;
     unsigned i2s_disable_calls;
     unsigned i2s_disable_failures_remaining;
     unsigned i2s_read_calls;
@@ -59,6 +61,8 @@ typedef struct board_audio_fake_state
     bool i2s_auto_clear_after_cb;
     bool i2s_allocated[BOARD_AUDIO_FAKE_CHANNEL_COUNT];
     bool i2s_enabled[BOARD_AUDIO_FAKE_CHANNEL_COUNT];
+    unsigned ctrl_create_calls;
+    unsigned ctrl_delete_calls;
     uint8_t codec_ctrl_address;
     uint16_t codec_mclk_multiple;
     int pa_pin;

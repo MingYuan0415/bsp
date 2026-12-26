@@ -96,6 +96,7 @@ esp_err_t i2s_channel_reconfig_std_slot(
 esp_err_t i2s_channel_get_info(i2s_chan_handle_t channel,
                                i2s_chan_info_t *info);
 esp_err_t i2s_channel_disable(i2s_chan_handle_t channel);
+esp_err_t i2s_channel_enable(i2s_chan_handle_t channel);
 esp_err_t i2s_del_channel(i2s_chan_handle_t channel);
 esp_err_t i2s_channel_write(i2s_chan_handle_t channel, const void *data,
                             size_t bytes, size_t *written, uint32_t timeout_ms);
