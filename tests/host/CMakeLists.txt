@@ -261,7 +261,10 @@ endfunction()
 
 add_mosaico_test(board_mosaico_revision_test ${MOSAICO_BOARD}/board_revision.c)
 add_mosaico_test(board_mosaico_usb_sequence_test)
+add_mosaico_test(board_mosaico_usb_log_test)
 add_mosaico_test(board_mosaico_nand_header_test)
+add_mosaico_test(board_mosaico_nand_guard_test ${MOSAICO_BOARD}/board_nand_guard.c)
+target_include_directories(board_mosaico_nand_guard_test PRIVATE nand_fakes mosaico_fakes fakes ../../include)
 add_mosaico_test(board_mosaico_camera_descriptor_test)
 add_mosaico_test(board_mosaico_camera_test ${MOSAICO_BOARD}/board_camera.c ${MOSAICO_BOARD}/board_revision.c)
 target_include_directories(board_mosaico_camera_test PRIVATE mosaico_fakes fakes ../../include)
@@ -357,6 +360,8 @@ set(BSP_C_TEST_TARGETS
     board_mosaico_sensors_test
     board_mosaico_revision_test
     board_mosaico_usb_sequence_test
+    board_mosaico_usb_log_test
+    board_mosaico_nand_guard_test
     board_mosaico_nand_header_test)
 foreach(target IN LISTS BSP_C_TEST_TARGETS)
     target_compile_options(${target} PRIVATE -Wpedantic -UNDEBUG)

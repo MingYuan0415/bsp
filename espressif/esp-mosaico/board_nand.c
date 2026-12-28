@@ -1,7 +1,6 @@
 #include "board_media.h"
 #include "driver/spi_master.h"
 #include "esp_nand_blockdev.h"
-#include "nvs.h"
 
 #define MEDIA_HOST SPI2_HOST
 
@@ -70,39 +69,4 @@ esp_err_t board_nand_open(esp_blockdev_handle_t *device)
         .flags = SPI_DEVICE_HALFDUPLEX,
     };
     return nand_flash_get_blockdev(&cfg, device);
-}
-
-/* Keep a fail-closed guard outside the erase area. An interrupted erase
- * may otherwise expose an older, still valid Dhara checkpoint on reboot. */
-esp_err_t board_nand_check_pending(void)
-{
-    nvs_handle_t handle;
-    esp_err_t result = nvs_open("mt_media", NVS_READONLY, &handle);
-    uint8_t pending = 0;
-    if (result == ESP_OK)
-    {
-        result = nvs_get_u8(handle, "initializing", &pending);
-        nvs_close(handle);
-    }
-    if (result == ESP_ERR_NVS_NOT_FOUND)
-    {
-        return ESP_OK;
-    }
-    return result == ESP_OK && pending ? ESP_ERR_NOT_FOUND : result;
-}
-
-esp_err_t board_nand_set_pending(bool pending)
-{
-    nvs_handle_t handle;
-    esp_err_t result = nvs_open("mt_media", NVS_READWRITE, &handle);
-    if (result == ESP_OK)
-    {
-        result = nvs_set_u8(handle, "initializing", pending ? 1U : 0U);
-        if (result == ESP_OK)
-        {
-            result = nvs_commit(handle);
-        }
-        nvs_close(handle);
-    }
-    return result;
 }

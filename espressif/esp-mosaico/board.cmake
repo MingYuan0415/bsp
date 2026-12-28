@@ -24,6 +24,7 @@ set(MT_BOARD_SOURCES
     board_gauge.c
     board_media.c
     board_nand.c
+    board_nand_guard.c
     board_usb.c
 )
 set(MT_BOARD_PUBLIC_REQUIRES

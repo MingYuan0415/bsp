@@ -470,8 +470,7 @@ const bsp_rtc_ops_t *bsp_hal_get_rtc(void)
 esp_err_t bsp_hal_register_power(const bsp_power_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
-    if (ops == NULL || ops->is_available == NULL || ops->get_info == NULL ||
-            ops->poll_irq == NULL)
+    if (ops == NULL || ops->is_available == NULL || ops->get_info == NULL)
     {
         return result;
     }

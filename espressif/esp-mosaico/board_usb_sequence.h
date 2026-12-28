@@ -48,7 +48,7 @@ static inline bool board_usb_sequence_feed(board_usb_sequence_t *state, bool dtr
         bool rts, int64_t now_us)
 {
     const uint8_t line = (dtr ? 1U : 0U) | (rts ? 2U : 0U);
-    if (line == state->line)
+    if (line != 0U && line == state->line)
     {
         return false;
     }

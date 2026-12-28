@@ -4,7 +4,7 @@
 
 typedef struct
 {
-    bool attached, normal, preset, error;
+    bool attached, normal, preset, error, ready, fail_sleep;
     struct bmm150_mag_data sample;
 } bmm150_fake_t;
 
@@ -26,6 +26,7 @@ esp_err_t bmm150_interface_init_from_master_bus(struct bmm150_dev *dev, i2c_mast
     unsigned index = address - 0x11;
     assert(!s_bmm150[index].attached);
     s_bmm150[index].attached = true;
+    s_bmm150[index].ready = true;
     s_bmm150[index].normal = s_bmm150[index].preset = false;
     dev->intf_ptr = &s_bmm150[index];
     return ESP_OK;
@@ -34,6 +35,7 @@ esp_err_t bmm150_interface_init_from_master_bus(struct bmm150_dev *dev, i2c_mast
 esp_err_t bmm150_interface_deinit_device(struct bmm150_dev *dev)
 {
     bmm150_fake_t *slot = _bmm150_slot(dev);
+    assert(!slot->normal);
     *slot = (bmm150_fake_t)
     {
         0
@@ -58,6 +60,11 @@ int8_t bmm150_set_op_mode(const struct bmm150_settings *settings, struct bmm150_
     if (settings->pwr_mode == BMM150_POWERMODE_NORMAL)
     {
         assert(slot->preset || settings->preset_mode == BMM150_PRESETMODE_REGULAR);
+    }
+    if (settings->pwr_mode == BMM150_POWERMODE_SLEEP && slot->fail_sleep)
+    {
+        slot->fail_sleep = false;
+        return -1;
     }
     slot->normal = settings->pwr_mode == BMM150_POWERMODE_NORMAL;
     return BMM150_OK;
@@ -89,6 +96,26 @@ void mosaico_magnet_sample(unsigned index, float x, float y, float z, bool error
         x, y, z
     };
     s_bmm150[index].error = error;
+}
+
+int8_t bmm150_get_regs(uint8_t reg_addr, uint8_t *reg_data, uint32_t len, struct bmm150_dev *dev)
+{
+    assert(reg_data != NULL && reg_addr == BMM150_REG_DATA_READY_STATUS && len == 1);
+    bmm150_fake_t *slot = _bmm150_slot(dev);
+    *reg_data = slot->ready ? BMM150_DRDY_STATUS_MSK : 0;
+    return BMM150_OK;
+}
+
+void mosaico_magnet_ready(unsigned index, bool ready)
+{
+    assert(index < 2);
+    s_bmm150[index].ready = ready;
+}
+
+void mosaico_magnet_fail_sleep(unsigned index)
+{
+    assert(index < 2);
+    s_bmm150[index].fail_sleep = true;
 }
 
 void mosaico_magnet_assert_running(unsigned mask)

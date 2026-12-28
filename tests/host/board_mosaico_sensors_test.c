@@ -191,6 +191,24 @@ static void _test_diagnostics(void)
     assert(!s_timers[0].delay_us && !s_timers[1].delay_us);
     assert(s_level[8] == 0 && (!s_v10 || s_level[3] == 1));
     mosaico_magnet_assert_running(0);
+
+    mosaico_magnet_ready(1, false);
+    mosaico_magnet_sample(0, 3, 4, 5, false);
+    mosaico_magnet_sample(1, 6, 7, 8, false);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(!valid[1]);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(valid[0] && !valid[1]);
+    assert(fields[0][0] == 3 && fields[0][1] == 4 && fields[0][2] == 5);
+    mosaico_magnet_ready(1, true);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(valid[0] && valid[1]);
+    assert(fields[1][0] == 6 && fields[1][1] == 7 && fields[1][2] == 8);
+
+    mosaico_magnet_fail_sleep(0);
+    s_power.diagnostics(false, true, true, fields, valid);
+    mosaico_magnet_assert_running(0);
+    assert(!valid[0] && !valid[1]);
 }
 
 static void _test_board(bool v10, bool missing)
@@ -207,6 +225,7 @@ static void _test_board(bool v10, bool missing)
         expected |= BSP_CAPABILITY_STATUS_LED;
     }
     assert(s_power.is_available() && s_power.has_status_led == v10);
+    assert(s_power.poll_irq == NULL);
     bsp_power_info_t info;
     if (missing)
     {
@@ -220,6 +239,10 @@ static void _test_board(bool v10, bool missing)
         assert(s_power.get_info(&info) == ESP_OK && info.is_vbus_connected);
         _test_diagnostics();
         mosaico_test_imu(&s_imu);
+        float fields[2][3];
+        bool valid[2];
+        s_power.diagnostics(true, false, false, fields, valid);
+        mosaico_magnet_assert_running(3);
     }
     assert(caps == expected);
     assert(s_power.power_off() == ESP_ERR_INVALID_STATE && s_level[57] == 1);

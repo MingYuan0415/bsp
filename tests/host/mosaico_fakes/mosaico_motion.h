@@ -3,6 +3,10 @@
 
 /** @brief Adjust one magnetic sample returned by the fake sensor. */
 void mosaico_magnet_sample(unsigned index, float x, float y, float z, bool error);
+/** @brief Control DRDY readiness of one magnetometer. */
+void mosaico_magnet_ready(unsigned index, bool ready);
+/** @brief Fail the next write of BMM150_POWERMODE_SLEEP on one magnetometer. */
+void mosaico_magnet_fail_sleep(unsigned index);
 /** @brief Check both sensors' acquisition modes (bit i = running). */
 void mosaico_magnet_assert_running(unsigned mask);
 /** @brief Verify both magnetometer interfaces have been released. */

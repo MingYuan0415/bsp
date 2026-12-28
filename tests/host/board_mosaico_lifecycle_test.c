@@ -36,7 +36,31 @@ static struct
     bool camera;
     unsigned camera_inits;
     unsigned camera_deinits;
+    int fault;
+    bool faulted;
 } s_state;
+
+enum
+{
+    FAULT_NONE,
+    FAULT_LEDC_STOP,
+    FAULT_HOLD_EN,
+    FAULT_CHANNEL_DEINIT,
+    FAULT_TIMER_PAUSE,
+    FAULT_TIMER_DEINIT,
+    FAULT_GPIO60_HIGH,
+    FAULT_GPIO56_LOW,
+};
+
+static bool _fault_once(int fault)
+{
+    if (s_state.fault == fault && !s_state.faulted)
+    {
+        s_state.faulted = true;
+        return true;
+    }
+    return false;
+}
 
 const char *esp_err_to_name(esp_err_t error)
 {
@@ -58,6 +82,11 @@ void vTaskDelay(TickType_t ticks)
 int gpio_set_level(gpio_num_t pin, unsigned level)
 {
     assert(pin == 57 || pin == 60 || (pin == 56 && s_state.version == 0x0100));
+    if ((pin == 60 && level == 1 && _fault_once(FAULT_GPIO60_HIGH)) ||
+            (pin == 56 && level == 0 && _fault_once(FAULT_GPIO56_LOW)))
+    {
+        return ESP_FAIL;
+    }
     s_state.writes[pin]++;
     s_state.levels[pin] = level;
     return ESP_OK;
@@ -79,6 +108,10 @@ int gpio_config(const gpio_config_t *config)
 int gpio_hold_en(gpio_num_t pin)
 {
     assert(pin == 60 && s_state.stopped);
+    if (_fault_once(FAULT_HOLD_EN))
+    {
+        return ESP_FAIL;
+    }
     s_state.held[pin] = true;
     return ESP_OK;
 }
@@ -95,6 +128,10 @@ esp_err_t ledc_timer_config(const ledc_timer_config_t *timer)
     assert(timer->freq_hz == 100000 && timer->duty_resolution == LEDC_TIMER_8_BIT);
     assert(timer->deconfigure == s_state.timer);
     assert(!timer->deconfigure || (s_state.paused && !s_state.channel));
+    if (timer->deconfigure && _fault_once(FAULT_TIMER_DEINIT))
+    {
+        return ESP_FAIL;
+    }
     s_state.timer = !timer->deconfigure;
     return ESP_OK;
 }
@@ -107,6 +144,10 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *channel)
     if (channel->deconfigure)
     {
         assert(s_state.held[60] && s_state.stopped);
+        if (_fault_once(FAULT_CHANNEL_DEINIT))
+        {
+            return ESP_FAIL;
+        }
     }
     else
     {
@@ -135,7 +176,11 @@ esp_err_t ledc_update_duty(int mode, int channel)
 esp_err_t ledc_stop(int mode, int channel, int level)
 {
     assert(s_state.channel && mode == LEDC_LOW_SPEED_MODE && channel == LEDC_CHANNEL_1);
-    assert(level == (int)s_state.fail_update);
+    assert(level == (int)(s_state.fail_update || s_state.faulted));
+    if (_fault_once(FAULT_LEDC_STOP))
+    {
+        return ESP_FAIL;
+    }
     s_state.stopped = true;
     return ESP_OK;
 }
@@ -143,6 +188,10 @@ esp_err_t ledc_stop(int mode, int channel, int level)
 esp_err_t ledc_timer_pause(int mode, int timer)
 {
     assert(s_state.timer && mode == LEDC_LOW_SPEED_MODE && timer == LEDC_TIMER_1);
+    if (_fault_once(FAULT_TIMER_PAUSE))
+    {
+        return ESP_FAIL;
+    }
     s_state.paused = true;
     return ESP_OK;
 }
@@ -320,8 +369,48 @@ static void _test_init(uint16_t version, test_scenario_t scenario, esp_err_t exp
     assert(s_state.levels[56] == 0);
 }
 
+static void _test_fault(uint16_t version, int fault)
+{
+    bool soft_start = fault != FAULT_GPIO60_HIGH && fault != FAULT_GPIO56_LOW;
+    memset(&s_state, 0, sizeof(s_state));
+    s_state.version = version;
+    s_state.fault = fault;
+    mosaico_display_expect(&s_state.native, version == 0x0100 ? 44 : 42,
+                           version == 0x0100 ? 42 : 44, false);
+    if (soft_start)
+    {
+        assert(bsp_init() == ESP_FAIL && s_state.faulted);
+        assert(!bsp_is_initialized() && !s_state.native);
+        assert(!s_state.channel && !s_state.timer && !s_state.held[60]);
+        assert(s_state.levels[60] == 1);
+        mosaico_display_assert_released();
+        assert(bsp_deinit() == ESP_OK);
+    }
+    else
+    {
+        assert(bsp_init() == ESP_OK);
+        assert(bsp_deinit() == ESP_FAIL && s_state.faulted);
+        assert(bsp_deinit() == ESP_OK);
+        assert(bsp_get_capabilities() == BSP_CAPABILITY_NONE);
+        assert(!s_state.native && !s_state.channel && !s_state.timer && !s_state.held[60]);
+        assert(s_state.levels[60] == 1);
+        if (version == 0x0100)
+        {
+            assert(s_state.levels[56] == 0);
+        }
+    }
+}
+
 int main(void)
 {
+    for (int fault = FAULT_LEDC_STOP; fault <= FAULT_TIMER_DEINIT; ++fault)
+    {
+        _test_fault(0x0100, fault);
+        _test_fault(0x0102, fault);
+    }
+    _test_fault(0x0100, FAULT_GPIO60_HIGH);
+    _test_fault(0x0102, FAULT_GPIO60_HIGH);
+    _test_fault(0x0100, FAULT_GPIO56_LOW);
     _test_init(0x0101, TEST_SCENARIO_NORMAL, ESP_ERR_NOT_SUPPORTED);
     _test_init(0x0100, TEST_SCENARIO_FAIL_RAIL, ESP_FAIL);
     _test_init(0x0102, TEST_SCENARIO_FAIL_TOUCH, ESP_ERR_TIMEOUT);

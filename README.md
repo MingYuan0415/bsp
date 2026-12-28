@@ -185,16 +185,16 @@ releases media, audio, sensors, input and display before deleting the bus.
 
 | Function | Wiring and behavior | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared rail over 50 ms and keeps it on during screen-off. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
+| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared rail over 50 ms and keeps it on during screen-off. The driver holds GPIO60 low while switching from PWM to GPIO output before I2C starts. Failed cleanup can be retried. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
 | CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
 | Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
 | BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. | `bsp_hal_get_imu()` |
-| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
+| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. After wake, each sensor waits for its own data-ready flag. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`, I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40, PA GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO at 20 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24 | `bsp_hal_get_media()` |
 | Left H2 camera | D0–D7 on GPIO16/15/33/4/14/12/18/13, VSYNC55, DE19, PCLK17. RESET53 is active low, PWDN48 active high, flash GPIO34 open drain active low. | `bsp_hal_get_camera()` |
-| USB CDC | TinyUSB buffers up to 16 KiB of early logs. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
+| USB CDC | The 16 KiB TinyUSB log buffer reserves 384 bytes for the runtime startup result. Output waits 100 ms after a control line change to allow the host to flush its input queue on open. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
 
 Both CoreBoard revisions accept either [camera PCB](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html).
 V1.0 shares I2C0. V1.2 opens I2C1 for the slot. Both use SDA0/SCL1.
@@ -296,7 +296,9 @@ mount reads the logical page-0 header and leaves NAND untouched when no valid
 committed volume exists (`ESP_ERR_NOT_FOUND`). Initialization erases the whole
 device except bad blocks and requires a confirmed format request (`format()` on a
 mounted volume or a first mount with `format_if_mount_failed`). An NVS flag
-blocks normal mounts until a test file and the new header pass readback. Unmount syncs
+blocks normal mounts until a test file and the new header pass readback. A temporary task with a
+4096-byte internal RAM stack accesses the flag in NOR flash so callers can run
+on PSRAM stacks. Task creation and NVS errors abort the operation. Unmount syncs
 the volume and releases the VFS path, diskio drive, blockdev handles, SPI
 device and SPI2 bus in order.
 
@@ -404,7 +406,7 @@ path and the transport descriptor mapping it consumes.
 The Mosaico fixtures cover both pin maps, unknown revisions, rail and touch
 failures, panel visibility and brightness, AI wiring, ES8311 parameters and
 lifecycle, BMI270 and both BMM150 readouts and failures, BQ27220 transfer
-errors, CDC sequences and NAND header validation. Camera tests exercise
+errors, CDC sequences, log retention and NAND header and NVS marker handling. Camera tests exercise
 EEPROM validation, both SCCB drivers, GPIO ownership, short DVP frames,
 borrowed-frame isolation, failed starts and teardown retries.
 
@@ -425,7 +427,9 @@ rejects a damaged FAT boot sector or volume header without writing.
 Two sequential recording-sized files exercise 30 minutes of stereo PCM
 each at 16 kHz and 16 bits per channel. The test rewrites each header,
 syncs, renames, remounts, verifies every byte and checks that deletion
-restores the available space. The emulator substitutes the SPI device and
+restores the available space. A third stream fills the volume, checks the
+short write and `ENOSPC`, rewrites the header and verifies the retained
+length and tail after remount. The emulator substitutes the SPI device and
 NVS initialization marker.
 
 Hardware checks on both Mosaico revisions include cold boot, partial

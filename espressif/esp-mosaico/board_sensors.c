@@ -24,6 +24,7 @@ typedef struct board_magnetometer
     struct bmm150_dev device;
     bool available;
     bool running;
+    bool ready;
 } board_magnetometer_t;
 
 static board_magnetometer_t s_magnets[2];
@@ -165,16 +166,6 @@ static esp_err_t _power_info(bsp_power_info_t *info)
     return result;
 }
 
-static esp_err_t _power_poll(uint32_t *status)
-{
-    if (!status)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-    *status = 0;
-    return ESP_OK;
-}
-
 static esp_err_t _power_off(void)
 {
     esp_err_t result = gpio_set_level(BOARD_SHUTDOWN_GPIO, 0);
@@ -276,6 +267,24 @@ static void _magnetometer_init(board_magnetometer_t *mag, i2c_master_bus_handle_
                      bmm150_set_presetmode(&settings, dev) == BMM150_OK;
 }
 
+static esp_err_t _magnetometer_sleep(board_magnetometer_t *mag)
+{
+    mag->ready = false;
+    if (mag->running)
+    {
+        /* Page exit and power suspension each send a single stop request.
+         * Recover a transient I2C failure before the worker goes idle. */
+        struct bmm150_settings settings = {.pwr_mode = BMM150_POWERMODE_SLEEP};
+        if (bmm150_set_op_mode(&settings, &mag->device) != BMM150_OK &&
+                bmm150_set_op_mode(&settings, &mag->device) != BMM150_OK)
+        {
+            return ESP_FAIL;
+        }
+        mag->running = false;
+    }
+    return ESP_OK;
+}
+
 static void _power_diagnostics(bool active, bool motor, bool led,
                                float field_ut[2][3], bool valid[2])
 {
@@ -291,20 +300,34 @@ static void _power_diagnostics(bool active, bool motor, bool led,
         {
             continue;
         }
-        if (mag->running != active)
+        if (!active)
         {
-            struct bmm150_settings settings =
+            if (_magnetometer_sleep(mag) != ESP_OK)
             {
-                .pwr_mode = active ? BMM150_POWERMODE_NORMAL : BMM150_POWERMODE_SLEEP,
-            };
-            if (bmm150_set_op_mode(&settings, &mag->device) == BMM150_OK)
-            {
-                mag->running = active;
+                LOG_W("BMM150[%u] sleep failed", i);
             }
             continue;
         }
+        if (!mag->running)
+        {
+            struct bmm150_settings settings = {.pwr_mode = BMM150_POWERMODE_NORMAL};
+            mag->running = bmm150_set_op_mode(&settings, &mag->device) == BMM150_OK;
+            continue;
+        }
+        if (!mag->ready)
+        {
+            /* Each sensor takes its own first measurement after wake. Never
+             * wait on the shared interrupt or block the other device. */
+            uint8_t status = 0;
+            if (bmm150_get_regs(BMM150_REG_DATA_READY_STATUS, &status, 1, &mag->device) != BMM150_OK ||
+                    !(status & BMM150_DRDY_STATUS_MSK))
+            {
+                continue;
+            }
+            mag->ready = true;
+        }
         struct bmm150_mag_data data;
-        if (active && bmm150_read_mag_data(&data, &mag->device) == BMM150_OK &&
+        if (bmm150_read_mag_data(&data, &mag->device) == BMM150_OK &&
                 isfinite(data.x) && isfinite(data.y) && isfinite(data.z) &&
                 (data.x != 0.0f || data.y != 0.0f || data.z != 0.0f))
         {
@@ -346,7 +369,6 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
     {
         .is_available = _power_available,
         .get_info = _power_info,
-        .poll_irq = _power_poll,
         .power_off = _power_off,
         .diagnostics = _power_diagnostics,
         .has_status_led = s_led.timer != NULL,
@@ -398,7 +420,8 @@ esp_err_t board_sensors_deinit(void)
     for (int i = 1; i >= 0; --i)
     {
         board_magnetometer_t *mag = &s_magnets[i];
-        if (mag->device.intf_ptr && bmm150_interface_deinit_device(&mag->device) != ESP_OK)
+        if (_magnetometer_sleep(mag) != ESP_OK ||
+                (mag->device.intf_ptr && bmm150_interface_deinit_device(&mag->device) != ESP_OK))
         {
             return ESP_FAIL;
         }

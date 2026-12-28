@@ -1,6 +1,7 @@
 #define DBG_TAG "mosaico_usb"
 #include "mt_log.h"
 
+#include "board_usb_log.h"
 #include "board_usb_sequence.h"
 #include "bsp_usb_console.h"
 #include "device/dcd.h"
@@ -18,16 +19,14 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
-#include <string.h>
 
-#define USB_LOG_CAPACITY (16U * 1024U)
-#define USB_LOG_CHUNK 384U
+#define USB_OPEN_SETTLE_US 100000
 #define USB_CDC TINYUSB_CDC_ACM_0
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static uint8_t s_log[USB_LOG_CAPACITY];
-static size_t s_head;
-static size_t s_length;
+static board_usb_log_t s_log;
+static TaskHandle_t s_reporter;
+static int64_t s_drain_after_us;
 static board_usb_sequence_t s_sequence;
 typedef enum usb_request
 {
@@ -47,7 +46,7 @@ static _Atomic(vprintf_like_t) s_previous;
  * enumerating. Producers never wait for the host or call the CDC stack. */
 static int _usb_log(const char *format, va_list args)
 {
-    char bytes[USB_LOG_CHUNK];
+    char bytes[BOARD_USB_LOG_CHUNK];
     va_list copy;
     va_copy(copy, args);
     const int length = vsnprintf(bytes, sizeof(bytes), format, copy);
@@ -55,18 +54,13 @@ static int _usb_log(const char *format, va_list args)
     if (length > 0)
     {
         const size_t count = (size_t)length < sizeof(bytes) ? (size_t)length : sizeof(bytes) - 1U;
+        const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
         taskENTER_CRITICAL(&s_lock);
-        if (count <= sizeof(s_log) - s_length)
+        const bool report = s_reporter != NULL && caller == s_reporter;
+        (void)board_usb_log_append(&s_log, bytes, count, report);
+        if (report)
         {
-            size_t tail = (s_head + s_length) % sizeof(s_log);
-            size_t first = sizeof(s_log) - tail;
-            if (first > count)
-            {
-                first = count;
-            }
-            memcpy(&s_log[tail], bytes, first);
-            memcpy(s_log, bytes + first, count - first);
-            s_length += count;
+            s_reporter = NULL;
         }
         taskEXIT_CRITICAL(&s_lock);
     }
@@ -74,11 +68,35 @@ static int _usb_log(const char *format, va_list args)
     return previous ? previous(format, args) : length;
 }
 
+/* TinyUSB dispatches bus events and CDC input on the same task. A new
+ * connection cannot finish a command or a pulse sequence from an old one. */
+static void _usb_event(tinyusb_event_t *event, void *arg)
+{
+    (void)arg;
+    if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED ||
+            event->id == TINYUSB_EVENT_SUSPENDED)
+    {
+        s_sequence = (board_usb_sequence_t)
+        {
+            0
+        };
+    }
+}
+
 static void _usb_line(int itf, cdcacm_event_t *event)
 {
     (void)itf;
+    if (atomic_load(&s_shutdown))
+    {
+        return;
+    }
     const cdcacm_event_line_state_changed_data_t line = event->line_state_changed_data;
-    if (board_usb_sequence_feed(&s_sequence, line.dtr, line.rts, esp_timer_get_time()))
+    const int64_t now = esp_timer_get_time();
+    /* Serial clients can flush their input queue immediately after open. */
+    taskENTER_CRITICAL(&s_lock);
+    s_drain_after_us = now + USB_OPEN_SETTLE_US;
+    taskEXIT_CRITICAL(&s_lock);
+    if (board_usb_sequence_feed(&s_sequence, line.dtr, line.rts, now))
     {
         atomic_store(&s_requested, USB_REQUEST_DOWNLOAD);
     }
@@ -89,7 +107,8 @@ static void _usb_rx(int itf, cdcacm_event_t *event)
     (void)event;
     uint8_t data[64];
     size_t size = 0;
-    while (tinyusb_cdcacm_read(itf, data, sizeof(data), &size) == ESP_OK && size != 0)
+    while (!atomic_load(&s_shutdown) &&
+            tinyusb_cdcacm_read(itf, data, sizeof(data), &size) == ESP_OK && size != 0)
     {
         for (size_t i = 0; i < size; ++i)
         {
@@ -106,7 +125,10 @@ static void _usb_shutdown(void)
 {
     /* The S31 USB DMA engine can outlive a CPU reset. Stop it before the
      * next image reuses the RX memory, including on ordinary restarts. */
-    atomic_store(&s_shutdown, true);
+    if (atomic_exchange(&s_shutdown, true))
+    {
+        return;
+    }
     dcd_int_disable(0);
     usb_utmi_ll_reset_register();
     usb_utmi_ll_enable_bus_clock(false);
@@ -124,6 +146,12 @@ void bsp_usb_restart_for_download(void)
 
 void bsp_usb_console_ready(esp_err_t (*request)(bool download))
 {
+    /* The next log from the boot task carries the runtime outcome. Other
+     * tasks cannot spend its reserved bytes between here and that log. */
+    const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
+    taskENTER_CRITICAL(&s_lock);
+    s_reporter = caller;
+    taskEXIT_CRITICAL(&s_lock);
     s_request = request;
     atomic_store(&s_ready, true);
 }
@@ -139,6 +167,10 @@ static void _usb_pump(void *arg)
         {
             /* Complete the last control transfer before detaching. */
             vTaskDelay(pdMS_TO_TICKS(100));
+            if (atomic_load(&s_shutdown))
+            {
+                break;
+            }
             const bool download = request == USB_REQUEST_DOWNLOAD;
             if (s_request == NULL)
             {
@@ -149,28 +181,26 @@ static void _usb_pump(void *arg)
             {
                 LOG_W("USB restart refused, power action busy");
             }
+            continue;
         }
         if (!tud_cdc_n_connected(USB_CDC))
         {
             vTaskDelay(pdMS_TO_TICKS(30));
             continue;
         }
+        const uint8_t *data = NULL;
+        const int64_t now = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        size_t count = sizeof(s_log) - s_head;
-        if (count > s_length)
-        {
-            count = s_length;
-        }
+        const size_t count = now >= s_drain_after_us ? board_usb_log_peek(&s_log, &data) : 0;
         taskEXIT_CRITICAL(&s_lock);
-        if (count != 0)
+        if (count != 0 && !atomic_load(&s_shutdown))
         {
-            size_t sent = tinyusb_cdcacm_write_queue(USB_CDC, s_log + s_head, count);
-            if (sent)
+            const size_t sent = tinyusb_cdcacm_write_queue(USB_CDC, data, count);
+            if (sent && !atomic_load(&s_shutdown))
             {
                 (void)tinyusb_cdcacm_write_flush(USB_CDC, 0);
                 taskENTER_CRITICAL(&s_lock);
-                s_head = (s_head + sent) % sizeof(s_log);
-                s_length -= sent;
+                board_usb_log_consume(&s_log, sent);
                 taskEXIT_CRITICAL(&s_lock);
             }
         }
@@ -181,7 +211,10 @@ static void _usb_pump(void *arg)
 
 esp_err_t bsp_usb_console_start(void)
 {
-    const tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG();
+    /* Install the DCD interrupt on the same core as the console pump and
+     * the runtime power worker that detaches USB for restart. */
+    tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG(_usb_event);
+    config.task.xCoreID = 0;
     esp_err_t result = tinyusb_driver_install(&config);
     if (result != ESP_OK)
     {

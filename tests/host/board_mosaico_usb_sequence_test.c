@@ -142,6 +142,17 @@ static void test_cdc_restart_is_explicit_and_session_local(void)
         assert(board_usb_restart_feed(&state, after_open[i]) == (i == sizeof(after_open) - 2U));
     }
     assert(!board_usb_restart_feed(&state, '\n'));
+
+    /* A host can write with both modem lines low. A repeated report of
+     * both lines low must still discard the old client's prefix. */
+    assert(!board_usb_sequence_feed(&state, false, false, 300000));
+    assert(!board_usb_restart_feed(&state, '\x1b'));
+    assert(!board_usb_sequence_feed(&state, false, false, 400000));
+    const char suffix[] = "MT-RESTART\n";
+    for (size_t i = 0; i < sizeof(suffix) - 1U; ++i)
+    {
+        assert(!board_usb_restart_feed(&state, suffix[i]));
+    }
 }
 
 int main(void)

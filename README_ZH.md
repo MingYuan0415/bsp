@@ -123,16 +123,16 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 
 | 功能 | 接线与行为 | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用电源轨，息屏时保持供电。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
+| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用电源轨，息屏时保持供电。启动 I2C 前，驱动将 GPIO60 从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
 | CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479 | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。 | `bsp_hal_get_imu()` |
-| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 在诊断结束后休眠。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 在诊断结束后休眠。唤醒后分别等待各自的首个数据就绪信号。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
 | 左侧 H2 摄像头 | D0–D7 对应 GPIO16/15/33/4/14/12/18/13，VSYNC55、DE19、PCLK17。RESET53 低有效，PWDN48 高有效，补光灯 GPIO34 开漏低有效。 | `bsp_hal_get_camera()` |
-| USB CDC | TinyUSB 缓存最多 16 KiB 启动日志，通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
+| USB CDC | TinyUSB 的 16 KiB 日志缓冲区为启动结果预留 384 字节。控制线变化后延迟 100 ms 发送，给主机打开串口后清空接收队列留出时间。通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
 
 两版主板都支持两种[摄像头模块](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html)。V1.0 共用 I2C0，V1.2 为扩展槽单独建立 I2C1，均使用 SDA0/SCL1。BSP 在占用摄像头引脚前读取地址 `0x50` 的 EEPROM，检查模块类型 `0x07` 和三段 CRC。驱动再读取芯片 ID，识别 `0x3c` 的 OV3640（摄像头板 V1.2，24 MHz）或 `0x68` 的 SC101IOT（摄像头板 V1.4，20 MHz）。模块自带晶振。D2 和补光灯复用 USB Serial/JTAG 引脚，应用 CDC 使用独立的 USB HS OTG 端口。
 
@@ -195,7 +195,8 @@ ESP-Mosaico 通过 `bsp_media_ops_t` 使用媒体契约并置 `BSP_CAPABILITY_NA
 `/media`。非格式化挂载读取逻辑页 0 的卷头，无有效已提交卷时保持 NAND 不变并返回
 `ESP_ERR_NOT_FOUND`。初始化会跳过坏块擦除整个设备，仅由确认后的格式化请求触发（已挂载卷上的
 `format()`，或首次挂载带 `format_if_mount_failed`）。在测试文件和新卷头回读验证通过前，
-NVS 标记会阻止普通挂载。卸载依次同步卷并释放 VFS 路径、
+NVS 标记会阻止普通挂载。临时任务使用 4096 字节的内部 RAM 栈读写 NOR 上的标记，调用方可使用
+PSRAM 栈。任务创建或 NVS 访问失败会中止当前操作。卸载依次同步卷并释放 VFS 路径、
 diskio 驱动、blockdev 句柄、SPI 设备和 SPI2 总线。
 
 ## HAL 使用约束
@@ -254,8 +255,8 @@ adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该
 套件负责。
 
 Mosaico 测试覆盖两版引脚、未知版本、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
-ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序
-及 NAND 卷头校验。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
+ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序和日志保留
+以及 NAND 卷头与 NVS 标记处理。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
 
 独立的 ESP-IDF Linux 测试将正式媒体代码接入 128 MiB 模拟 NAND、Dhara、FatFs 和 VFS。
 在装有 libbsd 开发头文件和库的 Linux IDF 环境中，从项目根目录执行以下命令。
@@ -269,7 +270,8 @@ build/mosaico_nand_test.elf
 测试检查未知镜像保持原样、跳过标记坏块、擦除和提交前后故障、重新挂载后读取 UTF-8 文件，
 以及 FAT 引导扇区或卷头损坏时拒绝挂载且不写盘。测试还按 16 kHz、16 位双声道 PCM 的数据量
 连续模拟两次各 30 分钟的录音，每次回写文件头、同步、改名、重新挂载、逐字节校验，
-并检查删除后可用空间恢复。SPI 设备和 NVS 初始化标志由测试替身提供。
+并检查删除后可用空间恢复。第三次写满整个卷，检查短写和 `ENOSPC`，回写文件头，
+重新挂载后验证文件长度和末尾数据。SPI 设备和 NVS 初始化标志由测试替身提供。
 
 两版 Mosaico 的硬件核验包括冷启动、局部刷新、边缘触摸、AI 唤醒、录放、电量、IMU 轴向、
 双磁力计、马达脉冲、NAND 重新挂载与 CDC 重新枚举。V1.0 另测状态灯脉冲。

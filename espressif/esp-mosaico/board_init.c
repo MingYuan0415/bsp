@@ -21,6 +21,27 @@ static i2c_master_bus_handle_t s_bus;
 static bsp_capabilities_t s_caps;
 static bool s_input;
 
+/* These flags track the temporary resources that still need releasing if a
+ * handoff fails. Board initialization and teardown run serially. */
+static bool s_rail_timer;
+static bool s_rail_channel;
+static const ledc_timer_config_t s_timer_cfg =
+{
+    .speed_mode = LEDC_LOW_SPEED_MODE,
+    .timer_num = LEDC_TIMER_1,
+    .duty_resolution = LEDC_TIMER_8_BIT,
+    .freq_hz = 100000,
+    .clk_cfg = LEDC_AUTO_CLK,
+};
+static const ledc_channel_config_t s_channel_cfg =
+{
+    .gpio_num = BOARD_RAIL_GPIO,
+    .channel = LEDC_CHANNEL_1,
+    .speed_mode = LEDC_LOW_SPEED_MODE,
+    .timer_sel = LEDC_TIMER_1,
+    .duty = 255U,
+};
+
 static esp_err_t _board_output(gpio_num_t pin, gpio_mode_t mode, int level)
 {
     esp_err_t result = gpio_set_level(pin, level);
@@ -40,62 +61,72 @@ static esp_err_t _board_output(gpio_num_t pin, gpio_mode_t mode, int level)
     return result;
 }
 
+static esp_err_t _board_finish_rail(int level)
+{
+    esp_err_t result = ESP_OK;
+    if (s_rail_channel)
+    {
+        ledc_channel_config_t channel = s_channel_cfg;
+        result = ledc_stop(channel.speed_mode, channel.channel, level);
+        if (result == ESP_OK)
+        {
+            result = gpio_hold_en(BOARD_RAIL_GPIO);
+        }
+        if (result == ESP_OK)
+        {
+            /* Removing the channel disables GPIO output. Keep the previous
+             * level held until the pin is configured for ordinary output. */
+            channel.deconfigure = true;
+            result = ledc_channel_config(&channel);
+            s_rail_channel = result != ESP_OK;
+        }
+    }
+    if (result == ESP_OK)
+    {
+        result = _board_output(BOARD_RAIL_GPIO, GPIO_MODE_OUTPUT, level);
+    }
+    if (result == ESP_OK && s_rail_timer)
+    {
+        ledc_timer_config_t timer = s_timer_cfg;
+        result = ledc_timer_pause(timer.speed_mode, timer.timer_num);
+        if (result == ESP_OK)
+        {
+            timer.deconfigure = true;
+            result = ledc_timer_config(&timer);
+            s_rail_timer = result != ESP_OK;
+        }
+    }
+    return result;
+}
+
 /* The display and expansion rails share an active-low high-side switch.
  * Match the board's 50 ms soft start to limit battery inrush. */
 static esp_err_t _board_enable_rail(void)
 {
-    ledc_timer_config_t timer =
-    {
-        .speed_mode = LEDC_LOW_SPEED_MODE,
-        .timer_num = LEDC_TIMER_1,
-        .duty_resolution = LEDC_TIMER_8_BIT,
-        .freq_hz = 100000,
-        .clk_cfg = LEDC_AUTO_CLK,
-    };
-    ledc_channel_config_t channel =
-    {
-        .gpio_num = BOARD_RAIL_GPIO,
-        .channel = LEDC_CHANNEL_1,
-        .speed_mode = LEDC_LOW_SPEED_MODE,
-        .timer_sel = LEDC_TIMER_1,
-        .duty = 255U,
-    };
-    esp_err_t result = ledc_timer_config(&timer);
+    esp_err_t result = ledc_timer_config(&s_timer_cfg);
     if (result != ESP_OK)
     {
         return result;
     }
-    result = ledc_channel_config(&channel);
-    if (result == ESP_OK)
+    s_rail_timer = true;
+    result = ledc_channel_config(&s_channel_cfg);
+    if (result != ESP_OK)
     {
-        result = gpio_hold_dis(BOARD_RAIL_GPIO);
-        /* The boot task exclusively owns this channel. These two calls do
-         * not require the shared LEDC fade service. */
-        for (uint32_t step = 1; result == ESP_OK && step <= 50U; ++step)
-        {
-            result = ledc_set_duty(channel.speed_mode, channel.channel,
-                                   255U - step * 255U / 50U);
-            if (result == ESP_OK)
-            {
-                result = ledc_update_duty(channel.speed_mode, channel.channel);
-            }
-            vTaskDelay(pdMS_TO_TICKS(1));
-        }
-        const int level = result != ESP_OK;
-        ledc_stop(channel.speed_mode, channel.channel, level);
-        gpio_hold_en(BOARD_RAIL_GPIO);
-        channel.deconfigure = true;
-        ledc_channel_config(&channel);
-        const esp_err_t restore = _board_output(BOARD_RAIL_GPIO, GPIO_MODE_OUTPUT, level);
+        return result;
+    }
+    s_rail_channel = true;
+    result = gpio_hold_dis(BOARD_RAIL_GPIO);
+    for (uint32_t step = 1; result == ESP_OK && step <= 50U; ++step)
+    {
+        result = ledc_set_duty(s_channel_cfg.speed_mode, s_channel_cfg.channel,
+                               255U - step * 255U / 50U);
         if (result == ESP_OK)
         {
-            result = restore;
+            result = ledc_update_duty(s_channel_cfg.speed_mode, s_channel_cfg.channel);
         }
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
-    ledc_timer_pause(timer.speed_mode, timer.timer_num);
-    timer.deconfigure = true;
-    ledc_timer_config(&timer);
-    return result;
+    return result == ESP_OK ? _board_finish_rail(0) : result;
 }
 
 /* SAM8108 handles POWER independently. Only AI belongs to the key sampler. */
@@ -250,11 +281,13 @@ esp_err_t board_deinit(void)
     }
     if (result == ESP_OK)
     {
-        if (s_revision->codec_power >= 0)
+        const esp_err_t codec = s_revision->codec_power >= 0 ?
+                                gpio_set_level(s_revision->codec_power, 0) : ESP_OK;
+        const esp_err_t rail = _board_finish_rail(1);
+        if (codec != ESP_OK || rail != ESP_OK)
         {
-            gpio_set_level(s_revision->codec_power, 0);
+            return codec != ESP_OK ? codec : rail;
         }
-        gpio_set_level(BOARD_RAIL_GPIO, 1);
         s_revision = NULL;
         s_caps = BSP_CAPABILITY_NONE;
     }

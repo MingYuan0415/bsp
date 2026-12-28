@@ -16,6 +16,8 @@ esp_err_t bsp_usb_console_start(void);
 
 /**
  * @brief Admit USB restart requests after runtime startup has completed.
+ * Emit the runtime success or failure log next on the calling task. The
+ * console reserves one complete log chunk for this message.
  * @param request Restart through runtime shutdown (true selects ROM download),
  *                or NULL for startup failure recovery.
  */

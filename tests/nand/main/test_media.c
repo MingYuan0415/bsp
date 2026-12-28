@@ -4,6 +4,7 @@
 #include "nand_linux_mmap_emul.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,6 +196,68 @@ static void _long_file(const bsp_media_config_t *cfg)
     }
 }
 
+static void _record_until_full(const bsp_media_config_t *cfg)
+{
+    static const char *part = "/media/recording.part";
+    static const char *file = "/media/recording.bin";
+    static uint8_t chunk[32768];
+    for (size_t i = 0; i < sizeof(chunk); ++i)
+    {
+        chunk[i] = (uint8_t)(i * 37U + 11U);
+    }
+    uint64_t total, before;
+    ESP_ERROR_CHECK(s_media.get_space(&total, &before));
+    uint32_t header[11] = {0};
+    int out = open(part, O_CREAT | O_EXCL | O_RDWR, 0600);
+    assert(out >= 0 && write(out, header, sizeof(header)) == sizeof(header));
+    uint64_t pcm_bytes = 0;
+    ssize_t written;
+    do
+    {
+        errno = 0;
+        written = write(out, chunk, sizeof(chunk));
+        if (written > 0)
+        {
+            pcm_bytes += (uint64_t)written;
+        }
+    }
+    while (written == sizeof(chunk) && pcm_bytes < before);
+
+    /* The 44-byte header forces one positive short write before ENOSPC. */
+    assert(written > 0 && (size_t)written < sizeof(chunk));
+    assert(pcm_bytes != 0 && pcm_bytes % 4U == 0);
+    assert(pcm_bytes + sizeof(header) == before);
+    errno = 0;
+    assert(write(out, chunk, sizeof(chunk)) == -1 && errno == ENOSPC);
+    uint64_t available;
+    ESP_ERROR_CHECK(s_media.get_space(&total, &available));
+    assert(available == 0);
+    struct stat st;
+    assert(fstat(out, &st) == 0 && st.st_size == (off_t)before);
+    header[10] = (uint32_t)pcm_bytes;
+    assert(lseek(out, 0, SEEK_SET) == 0);
+    assert(write(out, header, sizeof(header)) == sizeof(header));
+    assert(fsync(out) == 0 && close(out) == 0 && rename(part, file) == 0);
+    ESP_ERROR_CHECK(s_media.sync());
+    ESP_ERROR_CHECK(s_media.unmount());
+    ESP_ERROR_CHECK(s_media.mount(cfg));
+    int in = open(file, O_RDONLY, 0);
+    assert(in >= 0 && fstat(in, &st) == 0 && st.st_size == (off_t)(pcm_bytes + sizeof(header)));
+    memset(header, 0, sizeof(header));
+    assert(read(in, header, sizeof(header)) == sizeof(header) && header[10] == pcm_bytes);
+    uint8_t tail[16];
+    const off_t offset = st.st_size - (off_t)sizeof(tail);
+    assert(lseek(in, offset, SEEK_SET) == offset);
+    assert(read(in, tail, sizeof(tail)) == sizeof(tail));
+    assert((size_t)written >= sizeof(tail));
+    assert(memcmp(tail, chunk + written - sizeof(tail), sizeof(tail)) == 0);
+    assert(close(in) == 0 && unlink(file) == 0);
+    uint64_t after;
+    ESP_ERROR_CHECK(s_media.get_space(&total, &after));
+    assert(after == before);
+    _round_trip(false);
+}
+
 void app_main(void)
 {
     bsp_media_config_t normal =
@@ -234,6 +297,7 @@ void app_main(void)
     ESP_ERROR_CHECK(s_media.get_space(&total, &available));
     assert(available < total);
     _long_file(&normal);
+    _record_until_full(&normal);
 
     s_fail_erase = true;
     assert(s_media.format(&normal) == ESP_FAIL);
@@ -270,6 +334,7 @@ void app_main(void)
     assert(s_media.mount(&normal) == ESP_FAIL && !s_media.is_mounted());
     ESP_ERROR_CHECK(s_media.unmount());
     assert(s_erases == 0 && s_writes == 0);
-    puts("PASS 128 MiB Mosaico NAND, interrupted erase, recovery, UTF-8 file, two 30-minute streams, remount and damaged FAT");
+    puts("PASS 128 MiB Mosaico NAND, interrupted erase, recovery, UTF-8 file, "
+         "two 30-minute streams, ENOSPC recording recovery, remount and damaged FAT");
     exit(0);
 }
