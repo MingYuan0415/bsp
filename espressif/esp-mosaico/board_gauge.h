@@ -1,0 +1,32 @@
+#ifndef __BOARD_MOSAICO_GAUGE_H__
+#define __BOARD_MOSAICO_GAUGE_H__
+
+#include "bsp_hal.h"
+#include "driver/i2c_master.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Attach a BQ27220 to the board's existing I2C master bus.
+ * @param bus Shared master handle, owned by board_init.
+ * @return ESP_OK if the gauge acknowledged and was registered.
+ */
+esp_err_t board_gauge_init(i2c_master_bus_handle_t bus);
+
+/** @brief Release the gauge without changing its configuration. */
+esp_err_t board_gauge_deinit(void);
+
+/**
+ * @brief Read a complete BQ27220 sample without writing a battery profile.
+ * @param info Destination, invalidated before reading any command.
+ * @return ESP_OK on success (including no battery), or the first read error.
+ */
+esp_err_t board_gauge_read(bsp_power_info_t *info);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __BOARD_MOSAICO_GAUGE_H__ */

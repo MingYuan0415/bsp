@@ -1,0 +1,13 @@
+#pragma once
+#include "bsp_hal.h"
+
+/** @brief Adjust one magnetic sample returned by the fake sensor. */
+void mosaico_magnet_sample(unsigned index, float x, float y, float z, bool error);
+/** @brief Check both sensors' acquisition modes (bit i = running). */
+void mosaico_magnet_assert_running(unsigned mask);
+/** @brief Verify both magnetometer interfaces have been released. */
+void mosaico_magnet_assert_released(void);
+/** @brief Exercise the production IMU operations against the fake BMI270. */
+void mosaico_test_imu(const bsp_imu_ops_t *ops);
+/** @brief Check that the IMU was disabled and its handle released. */
+void mosaico_imu_assert_released(void);

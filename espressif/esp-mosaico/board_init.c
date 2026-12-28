@@ -1,0 +1,256 @@
+#define DBG_TAG "mosaico"
+#include "mt_log.h"
+
+#include "board_init.h"
+#include "board_media.h"
+#include "board_audio.h"
+#include "board_audio_ops.h"
+#include "board_input_common.h"
+#include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_efuse.h"
+#include "esp_efuse_table.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define BOARD_RAIL_GPIO GPIO_NUM_60
+
+static const board_revision_t *s_revision;
+static i2c_master_bus_handle_t s_bus;
+static bsp_capabilities_t s_caps;
+static bool s_input;
+
+static esp_err_t _board_output(gpio_num_t pin, gpio_mode_t mode, int level)
+{
+    esp_err_t result = gpio_set_level(pin, level);
+    if (result == ESP_OK)
+    {
+        const gpio_config_t cfg =
+        {
+            .pin_bit_mask = 1ULL << pin,
+            .mode = mode,
+        };
+        result = gpio_config(&cfg);
+    }
+    if (result == ESP_OK)
+    {
+        result = gpio_hold_dis(pin);
+    }
+    return result;
+}
+
+/* The display and expansion rails share an active-low high-side switch.
+ * Match the board's 50 ms soft start to limit battery inrush. */
+static esp_err_t _board_enable_rail(void)
+{
+    ledc_timer_config_t timer =
+    {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_num = LEDC_TIMER_1,
+        .duty_resolution = LEDC_TIMER_8_BIT,
+        .freq_hz = 100000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_channel_config_t channel =
+    {
+        .gpio_num = BOARD_RAIL_GPIO,
+        .channel = LEDC_CHANNEL_1,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_sel = LEDC_TIMER_1,
+        .duty = 255U,
+    };
+    esp_err_t result = ledc_timer_config(&timer);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    result = ledc_channel_config(&channel);
+    if (result == ESP_OK)
+    {
+        result = gpio_hold_dis(BOARD_RAIL_GPIO);
+        /* The boot task exclusively owns this channel. These two calls do
+         * not require the shared LEDC fade service. */
+        for (uint32_t step = 1; result == ESP_OK && step <= 50U; ++step)
+        {
+            result = ledc_set_duty(channel.speed_mode, channel.channel,
+                                   255U - step * 255U / 50U);
+            if (result == ESP_OK)
+            {
+                result = ledc_update_duty(channel.speed_mode, channel.channel);
+            }
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+        const int level = result != ESP_OK;
+        ledc_stop(channel.speed_mode, channel.channel, level);
+        gpio_hold_en(BOARD_RAIL_GPIO);
+        channel.deconfigure = true;
+        ledc_channel_config(&channel);
+        const esp_err_t restore = _board_output(BOARD_RAIL_GPIO, GPIO_MODE_OUTPUT, level);
+        if (result == ESP_OK)
+        {
+            result = restore;
+        }
+    }
+    ledc_timer_pause(timer.speed_mode, timer.timer_num);
+    timer.deconfigure = true;
+    ledc_timer_config(&timer);
+    return result;
+}
+
+/* SAM8108 handles POWER independently. Only AI belongs to the key sampler. */
+esp_err_t board_input_read_power(bool *active)
+{
+    *active = false;
+    return ESP_OK;
+}
+
+bsp_capabilities_t board_get_capabilities(void)
+{
+    return s_caps;
+}
+
+bsp_wakeup_descriptor_t board_get_wakeup_descriptor(void)
+{
+    return (bsp_wakeup_descriptor_t)
+    {
+        0
+    };
+}
+
+esp_err_t board_init(void)
+{
+    if (s_revision != NULL)
+    {
+        esp_err_t cleanup = board_deinit();
+        if (cleanup != ESP_OK)
+        {
+            return cleanup;
+        }
+    }
+    uint16_t version = 0;
+    esp_err_t result = esp_efuse_read_field_blob(ESP_EFUSE_USER_DATA, &version, 16);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_revision = board_revision_lookup(version);
+    if (s_revision == NULL)
+    {
+        LOG_E("unknown hardware revision 0x%04x, GPIO setup skipped", version);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    LOG_I("CoreBoard v%u.%u I2C=%d/%d LCD CLK/RST=%d/%d",
+          version >> 8, version & 255U, s_revision->i2c_sda, s_revision->i2c_scl,
+          s_revision->lcd_clk, s_revision->lcd_rst);
+    result = _board_output(BOARD_SHUTDOWN_GPIO, GPIO_MODE_OUTPUT_OD, 1);
+    if (result == ESP_OK)
+    {
+        result = _board_enable_rail();
+    }
+    if (result == ESP_OK && s_revision->codec_power >= 0)
+    {
+        result = _board_output(s_revision->codec_power, GPIO_MODE_OUTPUT, 1);
+    }
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+    const i2c_master_bus_config_t cfg =
+    {
+        .i2c_port = I2C_NUM_0,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .sda_io_num = s_revision->i2c_sda,
+        .scl_io_num = s_revision->i2c_scl,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    result = i2c_new_master_bus(&cfg, &s_bus);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    result = board_display_init(s_revision, s_bus);
+    if (result != ESP_OK)
+    {
+        LOG_E("display init: %s", esp_err_to_name(result));
+        return result;
+    }
+    s_caps = BSP_CAPABILITY_DISPLAY | BSP_CAPABILITY_TOUCH;
+    result = board_input_start();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_input = true;
+    s_caps |= BSP_CAPABILITY_INPUT;
+    result = board_sensors_init(s_revision, s_bus, &s_caps);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    if (i2c_master_probe(s_bus, 0x19, 50) == ESP_OK && board_audio_init(s_bus) == ESP_OK)
+    {
+        result = bsp_hal_register_audio(&s_audio_ops);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+        s_caps |= BSP_CAPABILITY_AUDIO;
+    }
+    else
+    {
+        LOG_W("ES8311 unavailable");
+    }
+    result = board_media_init();
+    if (result == ESP_OK)
+    {
+        s_caps |= BSP_CAPABILITY_NAND;
+    }
+    return result;
+}
+
+esp_err_t board_deinit(void)
+{
+    if (s_revision == NULL)
+    {
+        return ESP_OK;
+    }
+    esp_err_t result = board_media_deinit();
+    if (result == ESP_OK)
+    {
+        result = board_audio_deinit();
+    }
+    if (result == ESP_OK)
+    {
+        result = board_sensors_deinit();
+    }
+    if (result == ESP_OK && s_input)
+    {
+        result = board_input_deinit();
+        s_input = result != ESP_OK;
+    }
+    if (result == ESP_OK)
+    {
+        result = board_display_deinit();
+    }
+    if (result == ESP_OK && s_bus != NULL)
+    {
+        result = i2c_del_master_bus(s_bus);
+        if (result == ESP_OK)
+        {
+            s_bus = NULL;
+        }
+    }
+    if (result == ESP_OK)
+    {
+        if (s_revision->codec_power >= 0)
+        {
+            gpio_set_level(s_revision->codec_power, 0);
+        }
+        gpio_set_level(BOARD_RAIL_GPIO, 1);
+        s_revision = NULL;
+        s_caps = BSP_CAPABILITY_NONE;
+    }
+    return result;
+}

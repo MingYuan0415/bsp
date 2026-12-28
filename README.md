@@ -3,14 +3,19 @@
 # MicroTech BSP
 
 This repository is the ESP-IDF board support component for MicroTech and
-supports **Waveshare ESP32-S3-Touch-AMOLED-1.8** and **Waveshare
-ESP32-P4-WIFI6-Touch-LCD-3.5**. The S3 backend provides the full HAL for the
+supports **Waveshare ESP32-S3-Touch-AMOLED-1.8**, **Waveshare
+ESP32-P4-WIFI6-Touch-LCD-3.5** and **Espressif ESP-Mosaico (ESP32-S31)**. The S3
+backend provides the full HAL for the
 368 x 448 SH8601 QSPI AMOLED, FT5x06 touch, HOME/POWER buttons, TCA9554
 expander, PCF85063 RTC, AXP2101 PMU, QMI8658C IMU, ES8311/NS4150B audio and
 removable SD storage. The P4 backend provides the 320 x 480 ST7796 SPI display,
 FT6336 touch, HOME/POWER keys, AXP2101 power telemetry, ES8311/NS4150B audio
 and SDMMC storage, plus an optional OV5647 MIPI-CSI camera probe with ISP
-RGB565 capture. The radio is not part of this component: the P4 board
+RGB565 capture. The ESP-Mosaico backend targets CoreBoard revisions V1.0 and
+V1.2 and provides a 480 x 480 CO5300 QSPI AMOLED, CST9220 touch, the AI key,
+SAM8108-handled POWER key, BQ27220 gauge, BMI270 IMU, two BMM150 magnetometers,
+motor/status-LED diagnostics, optional ES8311 audio, an on-board SPI NAND FAT
+volume and a TinyUSB CDC ACM console. The radio is not part of this component: the P4 board
 reaches Wi-Fi and BLE through the on-board ESP32-C6 over ESP-Hosted SDIO, which
 the root project configures and initializes.
 
@@ -30,12 +35,16 @@ the root project configures and initializes.
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`: ESP32-P4 pins, ST7796 SPI display,
   FT6336 touch, key input, AXP2101 power, ES8311 audio, SDMMC storage and the
   optional OV5647 camera backend (`board_camera.c`).
-- `waveshare/<board>/docs/documents.yaml`: the board's official document
+- `espressif/esp-mosaico/`: ESP32-S31 revision pin maps, CO5300 QSPI display
+  and CST9220 touch, BMI270/BMM150 sensors, BQ27220 gauge and diagnostics,
+  on-board SPI NAND media and the USB CDC console.
+- `<vendor>/<board>/docs/documents.yaml`: the board's official document
   registry (source URL, revision, retrieval date, scope and redistribution
   state). PDFs are `link-only` by default; legally obtained local copies live
   under `docs-local/`, which is ignored by Git.
 - `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI, SDMMC and P4 camera tests.
-- `tests/device/` contains an optional standalone benchmark for both boards.
+- `tests/device/` contains an optional standalone benchmark for the S3 and P4
+  boards.
 - `XPowersLib/src/`: pinned snapshot of the third-party PMU library.
 
 ## Integration and Configuration
@@ -49,20 +58,24 @@ set(EXTRA_COMPONENT_DIRS layers/bsp)
 ```
 
 `idf_component.yml` resolves `esp_io_expander` and `esp_lcd_sh8601` for the
-ESP32-S3 board and `esp_lcd_st7796` for the ESP32-P4 board; `esp_lcd_touch_ft5x06`
-and `esp_codec_dev` are shared. The consuming project must also provide the
-local `mt_log` component. The S3 board enables
+ESP32-S3 board and `esp_lcd_st7796` for the ESP32-P4 board; the ESP-Mosaico
+manifest requires `esp_lcd_co5300`, `esp_lcd_touch_cst9220`, `bmi270_sensor`,
+`bmm150`, `spi_nand_flash` and `esp_tinyusb`.
+`esp_lcd_touch_ft5x06` (S3/P4) and `esp_codec_dev` are shared. The consuming
+project must also provide the local `mt_log` component. The S3 board enables
 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER` so SDSPI can map EXIO7 to a virtual CS
 GPIO. Configure and build one target at a time:
 
 ```sh
-idf.py set-target esp32s3   # or esp32p4
+idf.py set-target esp32s3   # or esp32p4 / esp32s31
 idf.py -DMT_BOARD=waveshare_esp32_s3_touch_amoled_1_8 \
        -DMT_PRODUCT=s3_reference build
 ```
 
 `MT_BOARD` may be omitted while a target has exactly one registered backend;
 `MT_PRODUCT` may be omitted to use the board's `MT_BOARD_DEFAULT_PRODUCT`.
+The ESP-Mosaico target is `esp32s31`, with board ID `espressif_esp_mosaico`
+and default product `mosaico_reference`.
 Selecting a second board on the same SoC requires an explicit `MT_BOARD`.
 The board type is restricted to its matching `IDF_TARGET`; an unregistered
 target stops configuration.
@@ -92,7 +105,10 @@ GUI freeze, so no production or experimental entry point is kept. The P4
 backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer request and
 20-line HAL DMA bound, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
 vendor reference clock and must be verified on hardware before enabling PSRAM
-Direct DMA.
+Direct DMA. The [Mosaico display profile](espressif/esp-mosaico/board_display_profile.h)
+fixes 480 x 480 RGB565, 40 MHz QSPI, 4 data lines, a 15-line transfer request,
+a 30-line physical DMA limit, queue depth 2 and a 4-pixel horizontal flush
+alignment, with PSRAM Direct DMA and TE disabled.
 
 Line counts describe the requested SPI transfer size and the HAL contract.
 IDF 6.1 rounds the bus transaction limit to DMA descriptor boundaries. Read
@@ -150,14 +166,55 @@ precharge, 200 mA constant current, 25 mA termination and a 4.1 V target, with
 battery detection, Gauge, main-battery charging and battery/VBUS/power-key/
 charge-status IRQs enabled.
 
+## ESP-Mosaico (ESP32-S31) board
+
+The ESP-Mosaico backend selects its pin map from the 16-bit
+`ESP_EFUSE_USER_DATA` hardware revision: `0x0100` (V1.0) and `0x0102` (V1.2).
+Any other revision returns `ESP_ERR_NOT_SUPPORTED` before GPIO setup. The
+official V1.0 and V1.2 guides are registered in
+`espressif/esp-mosaico/docs/documents.yaml`.
+
+| Revision | LCD CLK/RST | I2C SDA/SCL | Codec power | Status LED |
+| --- | --- | --- | --- | --- |
+| `0x0100` (V1.0) | GPIO44/42 | GPIO0/1 | GPIO56 | GPIO3 |
+| `0x0102` (V1.2) | GPIO42/44 | GPIO56/3 | none | none |
+
+The backend owns one native IDF `I2C_NUM_0` master. Touch, audio, the
+gauge, BMI270 and both magnetometers use that master at 400 kHz. Teardown
+releases media, audio, sensors, input and display before deleting the bus.
+
+| Function | Wiring and behavior | HAL/API |
+| --- | --- | --- |
+| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared rail over 50 ms and keeps it on during screen-off. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
+| CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes | `BSP_CAPABILITY_TOUCH` |
+| AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
+| Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
+| BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. | `bsp_hal_get_imu()` |
+| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
+| ES8311 | `0x19`, I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40, PA GPIO45 | `bsp_hal_get_audio()` |
+| SPI NAND | SPI2 QIO at 20 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| USB CDC | TinyUSB buffers up to 16 KiB of early logs. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
+
+The BQ27220 reader checks each standard command before publishing a sample.
+A failed transfer invalidates the sample. An absent battery reports −1 percent.
+The reader preserves the factory profile. An enumerated USB host provides
+evidence of VBUS. The gauge alone cannot distinguish a fully charged cell
+on a wall charger from an idle cell.
+
+R28 and R29 are 100 kΩ on both revisions. The NS4150B gain of 300 kΩ / 100 kΩ
+is 9.54 dB. The ES8311 gain calculation uses 3.3 V for both supplies to
+leave headroom on battery power. The microphone uses the ADC without the
+DAC reference. The board supports screen-off with AI wake. CPU standby
+is disabled.
+
 ## Shared device behavior
 
-Both boards configure and read back the AXP2101 hardware power-off threshold
+The S3 and P4 boards configure and read back the AXP2101 hardware power-off threshold
 of 10 seconds during PMU initialization. A configuration error logs a warning
 and preserves telemetry. The optional `bsp_power_ops_t.power_off` requests
 software shutdown while the PMU and its I2C bus are live.
 
-Both boards use 400 kHz for ES8311 control to shorten the startup register
+All backends use 400 kHz for ES8311 control to shorten the startup register
 burst on the shared I2C bus. The BSP reuses the control handle from first
 use to audio deinitialization so track changes can release I2S resources
 while a sensor owns the bus. The BSP starts both I2S channels with the PA off
@@ -188,19 +245,19 @@ AXP2101 telemetry uses two reads plus a percentage read when applicable.
 IRQ polling locks the device across the snapshot and write-one-to-clear
 acknowledgement. Unconfirmed events remain pending for the next poll.
 
-SD `/sdcard`, at most 5 files and a 16 KiB allocation unit are passed in by the
-root runtime product configuration. Normal init/start never requests a format;
-only an explicit, generation-matched recovery initiated by the upper layer may
-rebuild the partition and format after `FR_NO_FILESYSTEM` / `FR_INT_ERR`.
-Recovery on a healthy mount does not erase files.
+On S3 and P4, SD `/sdcard`, at most 5 files and a 16 KiB allocation unit are
+passed in by the root runtime product configuration. Normal init/start never
+requests a format; only an explicit, generation-matched recovery initiated by
+the upper layer may rebuild the partition and format after `FR_NO_FILESYSTEM` /
+`FR_INT_ERR`. Recovery on a healthy mount does not erase files.
 
-Both boards accept absolute mount paths of 2–13 bytes with no trailing slash.
+S3 and P4 accept absolute mount paths of 2–13 bytes with no trailing slash.
 IDF 6.1 FatFs truncates longer lookup keys. A repeated mount must match the
 path, effective file limit and allocation unit. The recovery flag only applies
 to a new mount. While unmounted or awaiting cleanup, the path is NULL and a
 capacity query with valid outputs returns ESP_ERR_INVALID_STATE.
 
-Both boards share diskio, FatFs and VFS ownership. S3 owns the SPI bus,
+S3 and P4 share diskio, FatFs and VFS ownership. S3 owns the SPI bus,
 SDSPI device and virtual CS. P4 releases SDMMC slot 0, DAT3 and LDO4,
 leaving the Hosted transport on slot 1 intact. If slot creation fails, P4
 releases only a newly created, still empty controller. A failed slot removal
@@ -214,15 +271,28 @@ Format or unmount failure clears the mounted state. Cleanup retries resume
 at outstanding resources. IDF 6.1 consumes the FAT context when unregistering
 its VFS path, so the volume releases that registration once.
 
+Mosaico uses the media contract through `bsp_media_ops_t` and sets
+`BSP_CAPABILITY_NAND`; the mount path is fixed at `/media`. A non-formatting
+mount reads the logical page-0 header and leaves NAND untouched when no valid
+committed volume exists (`ESP_ERR_NOT_FOUND`). Initialization erases the whole
+device except bad blocks and requires a confirmed format request (`format()` on a
+mounted volume or a first mount with `format_if_mount_failed`). An NVS flag
+blocks normal mounts until a test file and the new header pass readback. Unmount syncs
+the volume and releases the VFS path, diskio drive, blockdev handles, SPI
+device and SPI2 bus in order.
+
 ## HAL Usage Constraints
 
 Call `bsp_init()` first, then query capabilities through
 `bsp_get_capabilities()`. Display, touch and input are required for successful
 initialization; a failed RTC, PMU, IMU or audio initialization and an ordinary
 camera probe failure do not prevent the BSP from becoming ready (camera cleanup
-errors retain resources for retry and can fail initialization), and the SD capability means the board supports
-the storage transport, so consumers must still handle a missing card or a
-failed mount. Check the matching capability bit and `is_available()` before
+errors retain resources for retry and can fail initialization). `BSP_CAPABILITY_SD`
+on S3/P4 means the board supports the SD transport; `BSP_CAPABILITY_NAND` on
+Mosaico exposes the fixed `/media` SPI NAND volume through
+`bsp_hal_get_media()`. Consumers must still handle a missing card or a failed
+mount; on Mosaico an absent, foreign or torn volume header fails mount without
+modifying NAND. Check the matching capability bit and `is_available()` before
 using optional features, and call `bsp_deinit()` only after every consumer has
 stopped.
 
@@ -310,7 +380,37 @@ exercise the display adapter of a
 consuming component; that adapter's suite is responsible for the TE-off partial
 path and the transport descriptor mapping it consumes.
 
-Host tests do not replace hardware verification. Display requires checking the
+The Mosaico fixtures cover both pin maps, unknown revisions, rail and touch
+failures, panel visibility and brightness, AI wiring, ES8311 parameters and
+lifecycle, BMI270 and both BMM150 readouts and failures, BQ27220 transfer
+errors, CDC sequences and NAND header validation.
+
+A separate ESP-IDF Linux test runs the production media code over a
+128 MiB emulated NAND with Dhara, FatFs and VFS. In a Linux IDF shell with
+libbsd development headers and libraries installed, run the following
+from the project root.
+
+```sh
+cd layers/bsp/tests/nand
+idf.py -DIDF_TARGET=linux build
+build/mosaico_nand_test.elf
+```
+
+It checks that a foreign image stays unchanged, skips a marked bad block,
+injects failures around erase and commit, remounts a UTF-8 file and
+rejects a damaged FAT boot sector or volume header without writing.
+Two sequential recording-sized files exercise 30 minutes of stereo PCM
+each at 16 kHz and 16 bits per channel. The test rewrites each header,
+syncs, renames, remounts, verifies every byte and checks that deletion
+restores the available space. The emulator substitutes the SPI device and
+NVS initialization marker.
+
+Hardware checks on both Mosaico revisions include cold boot, partial
+refresh and touch at the edges, AI wake, record and playback, power
+readings, IMU axes, two magnetic field readings, motor pulse, NAND
+remount and CDC re-enumeration. V1.0 also has an LED pulse test.
+
+On Waveshare boards display verification includes the
 GPIO13 TE pulse, full-screen/partial refresh and repeated screen-off/wake; IMU
 requires checking rest values, axes, ODR and INT1; audio requires checking
 record/playback, sample format, volume/mute and PA; SD requires checking card

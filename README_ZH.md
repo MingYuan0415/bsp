@@ -2,7 +2,7 @@
 
 # MicroTech BSP
 
-本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8** 和 **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
+本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8**、**Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** 和 **Espressif ESP-Mosaico（ESP32-S31）**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）。ESP-Mosaico 后端面向 CoreBoard V1.0 和 V1.2，提供 480 x 480 CO5300 QSPI AMOLED、CST9220 触摸、AI 键、由 SAM8108 处理的 POWER 键、BQ27220 电量计、BMI270 IMU、两个 BMM150 磁力计、电机/状态 LED 诊断、可选 ES8311 音频、板载 SPI NAND FAT 卷和 TinyUSB CDC ACM 串口控制台；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
 
 ## 目录结构
 
@@ -12,9 +12,10 @@
 - `waveshare/common/` 共享输入任务、按键消抖、音频流、电源生命周期、AXP2101 和 FAT 卷管理。引脚、供电配置、IRQ 接线和存储总线由各板后端管理。
 - `waveshare/esp32-s3-touch-amoled-1.8/`：板级引脚、驱动封装和资源初始化/回滚实现。
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`：ESP32-P4 引脚、ST7796 SPI 显示、FT6336 触摸、按键输入、AXP2101 电源、ES8311 音频、SDMMC 存储和可选 OV5647 摄像头后端（`board_camera.c`）。
-- `waveshare/<board>/docs/documents.yaml`：板卡官方资料登记表（来源 URL、版本、获取日期、适用范围和再分发状态）。PDF 默认 `link-only`；合法获取的本地副本放在被 Git 忽略的 `docs-local/`。
+- `espressif/esp-mosaico/`：ESP32-S31 版本引脚表、CO5300 QSPI 显示和 CST9220 触摸、BMI270/BMM150 传感器、BQ27220 电量计与诊断、板载 SPI NAND 媒体和 USB CDC 控制台。
+- `<vendor>/<board>/docs/documents.yaml`：板卡官方资料登记表（来源 URL、版本、获取日期、适用范围和再分发状态）。PDF 默认 `link-only`；合法获取的本地副本放在被 Git 忽略的 `docs-local/`。
 - `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI、SDMMC 和 P4 摄像头测试。
-- `tests/device/` 包含双板可选的独立基准测试。
+- `tests/device/` 包含 S3 和 P4 板可选的独立基准测试。
 - `XPowersLib/src/`：固定版本的第三方 PMU 库快照。
 
 ## 集成与配置
@@ -25,16 +26,17 @@
 set(EXTRA_COMPONENT_DIRS layers/bsp)
 ```
 
-`idf_component.yml` 为 ESP32-S3 板解析 `esp_io_expander` 和 `esp_lcd_sh8601`，为 ESP32-P4 板解析 `esp_lcd_st7796`；`esp_lcd_touch_ft5x06` 和 `esp_codec_dev` 共用。调用工程还须提供本地 `mt_log` 组件。S3 板启用 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER`，供 SDSPI 将 EXIO7 映射为虚拟 CS GPIO。一次只配置并构建一个 target：
+`idf_component.yml` 为 ESP32-S3 板解析 `esp_io_expander` 和 `esp_lcd_sh8601`，为 ESP32-P4 板解析 `esp_lcd_st7796`；ESP-Mosaico manifest 需要 `esp_lcd_co5300`、`esp_lcd_touch_cst9220`、`bmi270_sensor`、`bmm150`、`spi_nand_flash` 和 `esp_tinyusb`。`esp_lcd_touch_ft5x06`（S3/P4）和 `esp_codec_dev` 共用。调用工程还须提供本地 `mt_log` 组件。S3 板启用 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER`，供 SDSPI 将 EXIO7 映射为虚拟 CS GPIO。一次只配置并构建一个 target：
 
 ```sh
-idf.py set-target esp32s3   # 或 esp32p4
+idf.py set-target esp32s3   # 或 esp32p4 / esp32s31
 idf.py -DMT_BOARD=waveshare_esp32_s3_touch_amoled_1_8 \
        -DMT_PRODUCT=s3_reference build
 ```
 
 当一个 target 只有一个已注册后端时可省略 `MT_BOARD`；省略 `MT_PRODUCT` 时使用板卡的
-`MT_BOARD_DEFAULT_PRODUCT`。同一 SoC 存在第二个板型时必须显式指定 `MT_BOARD`。
+`MT_BOARD_DEFAULT_PRODUCT`。ESP-Mosaico 使用 `esp32s31` target、板型 ID
+`espressif_esp_mosaico` 和默认产品 `mosaico_reference`。同一 SoC 存在第二个板型时必须显式指定 `MT_BOARD`。
 板型只在其匹配的 `IDF_TARGET` 下可选；未注册 target 会停止配置。
 
 在 ESP32-S3 板上，音频接线和校准属于板级事实：固定使用 I2S0、GPIO16/9/45/8/10、PA GPIO46 和
@@ -54,6 +56,9 @@ Table 14 保证的频率；既有 80 MHz 对照收益不足。ESP-IDF 6.1 下启
 DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验配置入口。P4 后端固定为
 320 x 480 RGB565、80 MHz 4-wire SPI、20 行传输请求和 HAL DMA 上限、queue depth 2，并关闭
 PSRAM Direct DMA 和 TE；80 MHz 为厂商参考时钟，须在真机验证后再启用 PSRAM 直 DMA。
+[Mosaico 显示配置](espressif/esp-mosaico/board_display_profile.h)固定为
+480 x 480 RGB565、40 MHz QSPI、4 data lines、15 行传输请求、30 行物理 DMA 上限、
+queue depth 2 和 4 像素水平刷写对齐，并关闭 PSRAM Direct DMA 和 TE。
 
 行数描述 SPI 传输请求和 HAL 约定。IDF 6.1 按 DMA 描述符边界向上取整。
 估算内部中转缓冲区时可通过 `spi_bus_get_max_transaction_len()` 获取总线实际事务上限。
@@ -102,13 +107,46 @@ target 或 manifest rule 选择，不能通过 `CONFIG_BOARD_TYPE_*` 改变
 
 AXP2101 默认 profile 与原理图一致：DCDC1/2/3/4 为 3.3/0.9/1.2/1.8 V，DCDC5 关闭；ALDO1/2/3/4 为 3.3/3.3/3.0/1.8 V；BLDO1/2 为 1.2/2.8 V；CPUSLDO 为 1.2 V；DLDO1/2 关闭。充电参数为预充 50 mA、恒流 200 mA、终止 25 mA、目标 4.1 V，并启用电池检测、Gauge、主电池充电以及电池/VBUS/电源键/充电状态 IRQ。
 
+## ESP-Mosaico（ESP32-S31）板型
+
+ESP-Mosaico 后端从 16 位 `ESP_EFUSE_USER_DATA` 读取硬件版本：`0x0100`（V1.0）和
+`0x0102`（V1.2）。其他版本在 GPIO 初始化前返回 `ESP_ERR_NOT_SUPPORTED`。官方
+V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
+
+| 版本 | LCD CLK/RST | I2C SDA/SCL | Codec 电源 | 状态 LED |
+| --- | --- | --- | --- | --- |
+| `0x0100`（V1.0） | GPIO44/42 | GPIO0/1 | GPIO56 | GPIO3 |
+| `0x0102`（V1.2） | GPIO42/44 | GPIO56/3 | 无 | 无 |
+
+后端持有一个原生 ESP-IDF `I2C_NUM_0` 主总线，触摸、音频、电量计、BMI270 和两颗 BMM150
+通过该总线以 400 kHz 通信。卸载时依次释放媒体、音频、传感器、输入、显示，最后删除共享总线。
+
+| 功能 | 接线与行为 | HAL/API |
+| --- | --- | --- |
+| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用电源轨，息屏时保持供电。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
+| CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479 | `BSP_CAPABILITY_TOUCH` |
+| AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
+| 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
+| BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。 | `bsp_hal_get_imu()` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 在诊断结束后休眠。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
+| SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| USB CDC | TinyUSB 缓存最多 16 KiB 启动日志，通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
+
+BQ27220 驱动逐项检查标准命令的返回结果。通信失败时上报无效样本，未检测到电池时电量为 −1。
+驱动保留出厂电池参数。USB 主机枚举成功表示已接入 VBUS。仅靠电量计无法区分充满后仍接充电器与电池处于空闲状态。
+
+两版主板的 R28、R29 均为 100 kΩ，NS4150B 的增益为 300 kΩ / 100 kΩ，即 9.54 dB。
+ES8311 的增益计算将两路供电均按 3.3 V 估算，以便电池供电时留出余量。
+麦克风使用 ADC 输入，关闭 DAC 参考通道。板卡支持息屏后用 AI 键唤醒，CPU 待机关闭。
+
 ## 共用设备行为
 
-两块板均在 PMU 初始化时配置并读回 AXP2101 的 10 秒硬件长按关机阈值。
+S3 与 P4 板均在 PMU 初始化时配置并读回 AXP2101 的 10 秒硬件长按关机阈值。
 配置失败时记录警告并保留遥测功能。可选的 `bsp_power_ops_t.power_off` 在 PMU
 和 I2C 总线可用时请求软件关机。
 
-两板均以 400 kHz 访问 ES8311，缩短启动时连续配置寄存器占用共享 I2C 总线的时间。
+各后端均以 400 kHz 访问 ES8311，缩短启动时连续配置寄存器占用共享 I2C 总线的时间。
 从首次使用到音频反初始化，BSP 复用同一个 I2C 控制句柄，传感器占用总线时也能
 在切歌时释放 I2S 资源。BSP 在功放关闭时启用 I2S 的 TX 和 RX，再打开编解码器。编解码器驱动会先停用两个
 通道以配置音频格式。BSP 确认两个通道均在运行后再应用功放设置，回滚时只停用
@@ -131,15 +169,15 @@ PCF85063 在同一把锁内检查日历和时钟模式后才设置闹钟。遇�
 AXP2101 遥测读取两次，按需追加一次电量百分比读取。轮询 IRQ 在设备锁内读取快照，
 只对已观测位写 1 清除，未确认事件保留到下次轮询。
 
-SD 的 `/sdcard`、最多 5 个文件和 16 KiB allocation unit 由根运行时产品配置传入。
+S3 与 P4 的 SD `/sdcard`、最多 5 个文件和 16 KiB allocation unit 由根运行时产品配置传入。
 普通 init/start 永不请求格式化；只有上层显式且代际匹配的恢复操作才允许在
 `FR_NO_FILESYSTEM` / `FR_INT_ERR` 后重建分区并格式化。健康挂载上的恢复不擦除文件。
 
-两板均接受 2–13 字节、末尾无斜杠的绝对挂载路径。IDF 6.1 FatFs 会截断更长的查找键。
+S3 与 P4 均接受 2–13 字节、末尾无斜杠的绝对挂载路径。IDF 6.1 FatFs 会截断更长的查找键。
 重复挂载要求路径、有效文件数上限和分配单元相同，恢复标志仅用于新挂载。
 未挂载或等待清理时路径为 NULL，使用有效输出地址查询容量返回 ESP_ERR_INVALID_STATE。
 
-两板共用 diskio、FatFs 和 VFS 管理。S3 还持有 SPI 总线、SDSPI 设备和虚拟 CS。
+S3 与 P4 共用 diskio、FatFs 和 VFS 管理。S3 还持有 SPI 总线、SDSPI 设备和虚拟 CS。
 P4 释放 SDMMC 槽 0、DAT3 和 LDO4，保留槽 1 上的 Hosted 通信。
 槽位创建失败时，P4 仅释放自己新建且仍为空的控制器。移除槽位失败后，若重试时控制器仍有
 已注册槽位，驱动会单独查询槽位 0 的状态。无法确认时继续保留 DAT3 和 LDO4。
@@ -148,9 +186,16 @@ P4 释放 SDMMC 槽 0、DAT3 和 LDO4，保留槽 1 上的 Hosted 通信。
 只有重新挂载成功且容量可读、非零才报告格式化成功。格式化或卸载失败时清除挂载状态，重试只处理尚未释放的资源。
 IDF 6.1 在注销 VFS 路径时销毁 FAT 上下文，因此卷只注销一次。
 
+ESP-Mosaico 通过 `bsp_media_ops_t` 使用媒体契约并置 `BSP_CAPABILITY_NAND`；挂载路径固定为
+`/media`。非格式化挂载读取逻辑页 0 的卷头，无有效已提交卷时保持 NAND 不变并返回
+`ESP_ERR_NOT_FOUND`。初始化会跳过坏块擦除整个设备，仅由确认后的格式化请求触发（已挂载卷上的
+`format()`，或首次挂载带 `format_if_mount_failed`）。在测试文件和新卷头回读验证通过前，
+NVS 标记会阻止普通挂载。卸载依次同步卷并释放 VFS 路径、
+diskio 驱动、blockdev 句柄、SPI 设备和 SPI2 总线。
+
 ## HAL 使用约束
 
-先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU、音频初始化失败或摄像头普通探测失败不会阻止 BSP 就绪（摄像头清理错误会保留资源供重试并可能导致初始化失败），SD 能力表示板卡支持对应的存储总线，消费者仍须处理无卡或挂载失败。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
+先调用 `bsp_init()`，再通过 `bsp_get_capabilities()` 判断能力。显示、触摸和输入是初始化成功的必需能力；RTC、PMU、IMU、音频初始化失败或摄像头普通探测失败不会阻止 BSP 就绪（摄像头清理错误会保留资源供重试并可能导致初始化失败）。`BSP_CAPABILITY_SD`（S3/P4）表示板卡支持 SD 总线；Mosaico 的 `BSP_CAPABILITY_NAND` 通过 `bsp_hal_get_media()` 暴露固定 `/media` SPI NAND 卷，消费者仍须处理无卡或挂载失败；在 Mosaico 上，缺失、外来或撕裂的卷头会使挂载失败且不修改 NAND。使用可选功能前应检查对应能力位和 `is_available()`，完成所有消费者停机后再调用 `bsp_deinit()`。
 
 `bsp_display_get_port()` 和 `bsp_hal_get_*()` 返回借用对象；显示端口由 BSP 生命周期所有者
 （`app_runtime`）通过 `bsp_display_acquire()` 独占持有（同一时刻仅一个持有者），其余组件在该租约下消费端口，
@@ -201,7 +246,28 @@ STREAMOFF/pool 释放失败重试和 close/video/LDO 分步 deinit 重试与资�
 adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该 adapter 的
 套件负责。
 
-宿主测试不替代硬件验证。显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。摄像头硬件验证需在接与不接 OV5647 两种情况下启动，确认缺传感器时不阻塞 BSP 初始化且能力位缺省，核对 1280 x 960 RGB565 图像几何/颜色与帧归还，并在共享 I2C 与 SDMMC 工作时重复开流/停流及反初始化。
+Mosaico 测试覆盖两版引脚、未知版本、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
+ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序
+及 NAND 卷头校验。
+
+独立的 ESP-IDF Linux 测试将正式媒体代码接入 128 MiB 模拟 NAND、Dhara、FatFs 和 VFS。
+在装有 libbsd 开发头文件和库的 Linux IDF 环境中，从项目根目录执行以下命令。
+
+```sh
+cd layers/bsp/tests/nand
+idf.py -DIDF_TARGET=linux build
+build/mosaico_nand_test.elf
+```
+
+测试检查未知镜像保持原样、跳过标记坏块、擦除和提交前后故障、重新挂载后读取 UTF-8 文件，
+以及 FAT 引导扇区或卷头损坏时拒绝挂载且不写盘。测试还按 16 kHz、16 位双声道 PCM 的数据量
+连续模拟两次各 30 分钟的录音，每次回写文件头、同步、改名、重新挂载、逐字节校验，
+并检查删除后可用空间恢复。SPI 设备和 NVS 初始化标志由测试替身提供。
+
+两版 Mosaico 的硬件核验包括冷启动、局部刷新、边缘触摸、AI 唤醒、录放、电量、IMU 轴向、
+双磁力计、马达脉冲、NAND 重新挂载与 CDC 重新枚举。V1.0 另测状态灯脉冲。
+
+微雪板卡的显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。摄像头硬件验证需在接与不接 OV5647 两种情况下启动，确认缺传感器时不阻塞 BSP 初始化且能力位缺省，核对 1280 x 960 RGB565 图像几何/颜色与帧归还，并在共享 I2C 与 SDMMC 工作时重复开流/停流及反初始化。
 
 ## 独立板级基准测试
 

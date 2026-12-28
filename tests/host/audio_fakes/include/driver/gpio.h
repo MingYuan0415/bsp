@@ -11,8 +11,13 @@ typedef int gpio_num_t;
 #define GPIO_NUM_9  9
 #define GPIO_NUM_10 10
 #define GPIO_NUM_16 16
+#define GPIO_NUM_37 37
+#define GPIO_NUM_40 40
 #define GPIO_NUM_45 45
 #define GPIO_NUM_46 46
+#define GPIO_NUM_49 49
+#define GPIO_NUM_52 52
+#define GPIO_NUM_54 54
 
 typedef struct gpio_config
 {

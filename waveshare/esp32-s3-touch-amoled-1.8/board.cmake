@@ -13,7 +13,7 @@ set(MT_BOARD_DISPLAY_PROFILE "board_display_profile.h")
 set(MT_BOARD_DEFAULT_PRODUCT "s3_reference")
 set(MT_BOARD_DOCUMENTS "docs/documents.yaml")
 set(MT_BOARD_HAL_CAPABILITIES
-    display touch input rtc power imu audio sd
+    display touch input rtc power imu audio sd media
 )
 set(MT_BOARD_SOURCES
     board_init.c

@@ -40,6 +40,13 @@ static void _record_i2s_config(i2s_chan_handle_t channel,
 {
     board_audio_fake_i2s_config_t *record =
         &s_state.i2s_config[_channel_index(channel)];
+#ifdef TEST_MOSAICO_AUDIO
+    assert(config->gpio_cfg.mclk == 54 && config->gpio_cfg.bclk == 37);
+    assert(config->gpio_cfg.ws == 49 && config->gpio_cfg.dout == 52 && config->gpio_cfg.din == 40);
+#else
+    assert(config->gpio_cfg.mclk == 16 && config->gpio_cfg.bclk == 9);
+    assert(config->gpio_cfg.ws == 45 && config->gpio_cfg.dout == 8 && config->gpio_cfg.din == 10);
+#endif
     record->sample_rate_hz = config->clk_cfg.sample_rate_hz;
     record->mclk_multiple = (uint16_t)config->clk_cfg.mclk_multiple;
     record->bits_per_sample = (uint8_t)config->slot_cfg.data_bit_width;
@@ -101,7 +108,11 @@ esp_err_t gpio_config(const gpio_config_t *config)
 
 esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level)
 {
+#ifdef TEST_MOSAICO_AUDIO
+    assert(gpio == 45);
+#else
     assert(gpio == 46);
+#endif
     assert(level <= 1U);
     ++s_state.gpio_set_level_calls;
     if (level == 0U)
@@ -292,6 +303,11 @@ const audio_codec_if_t *es8311_codec_new(es8311_codec_cfg_t *config)
 {
     assert(config != NULL && config->ctrl_if != NULL &&
            config->gpio_if != NULL);
+#ifdef TEST_MOSAICO_AUDIO
+    assert(config->no_dac_ref);
+#else
+    assert(!config->no_dac_ref);
+#endif
     ++s_state.codec_create_calls;
     s_state.codec_mclk_multiple = config->mclk_div;
     s_state.pa_pin = config->pa_pin;

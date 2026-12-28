@@ -1,0 +1,59 @@
+schema_version: 1
+board: espressif_esp_mosaico
+documents:
+  - id: esp-mosaico-v1-0
+    title: "ESP-Mosaico CoreBoard V1.0 user guide and schematics"
+    revision: "V1.0"
+    url: "https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_v1.0.html"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [board, display, touch, power, audio, imu, storage]
+  - id: esp-mosaico-v1-2
+    title: "ESP-Mosaico CoreBoard V1.2 user guide and schematics"
+    revision: "V1.2"
+    url: "https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide.html"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [board, display, touch, power, audio, imu, storage]
+  - id: esp32-s31-datasheet
+    title: "ESP32-S31 Series Datasheet"
+    revision: "Espressif official current revision"
+    url: "https://documentation.espressif.com/esp32-s31_datasheet_en.pdf"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [soc]
+  - id: esp-mosaico-schematic-v1-2
+    title: "ESP-Mosaico CoreBoard V1.2 schematic"
+    revision: "V1.2"
+    url: "https://dl.espressif.com/AE/Mosaico/SCH_SCH_ESP-Mosaico_CoreBoard_V1_2_1_2026-09-24.pdf"
+    retrieved: "2026-12-28"
+    sha256: "49b671f6d7d120f9dd3d165003e47382c9409fdc3d1584156df98c3ef5500e3b"
+    redistribution: link-only
+    scope: [board, display, touch, power, audio, imu, storage]
+  - id: esp-mosaico-schematic-v1-0
+    title: "ESP-Mosaico CoreBoard V1.0 schematic"
+    revision: "V1.0"
+    url: "https://dl.espressif.com/AE/SCH_SCH_ESP-Mosaico_CoreBoard_V1_0_2026-08-18.pdf"
+    retrieved: "2026-12-28"
+    sha256: "587853ee8493be2fc52b2cba347386febefe33fac51bb6b5a9a47f0067d6e213"
+    redistribution: link-only
+    scope: [board, display, touch, power, audio, imu, storage]
+  - id: bq27220-manual
+    title: "BQ27220 Technical Reference Manual"
+    revision: "SLUUBD4A"
+    url: "https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [power]
+  - id: ns4150b-amplifier
+    title: "NS4150B power amplifier"
+    revision: "Application circuit"
+    url: "https://dl.espressif.com/dl/schematics/NS4150B.pdf"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [audio]

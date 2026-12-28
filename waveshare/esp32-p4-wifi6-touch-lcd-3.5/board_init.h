@@ -21,6 +21,7 @@ extern "C" {
 #define BOARD_I2C_PIN_SCL                 (GPIO_NUM_8)
 #define BOARD_I2C_PIN_SDA                 (GPIO_NUM_7)
 #define BOARD_I2C_CLK_HZ                  (400000)
+#define BOARD_INPUT_CHECK_STAGE() board_init_stage_gate(BOARD_INIT_STAGE_INPUT_TASK)
 #define BOARD_INPUT_HOME_GPIO BOARD_HOME_KEY_GPIO
 #define BOARD_INPUT_PIN_MASK ((1ULL << BOARD_HOME_KEY_GPIO) | (1ULL << BOARD_POWER_KEY_GPIO))
 #define BOARD_HOME_KEY_GPIO               (GPIO_NUM_35)

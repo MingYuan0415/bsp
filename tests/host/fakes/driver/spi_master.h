@@ -12,6 +12,7 @@ typedef struct spi_bus_config
     int max_transfer_sz;
 } spi_bus_config_t;
 
+#define SPI3_HOST       3
 #define SPI2_HOST       2
 #define SPI_DMA_CH_AUTO 0
 

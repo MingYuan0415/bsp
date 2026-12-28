@@ -576,10 +576,12 @@ esp_err_t board_input_start(void)
     /* R29 already biases PWR_KEY. An extra pull-up draws current at idle. */
     result = gpio_pullup_dis(BOARD_POWER_KEY_GPIO);
 #endif
+#ifdef BOARD_INPUT_CHECK_STAGE
     if (result == ESP_OK)
     {
-        result = board_init_stage_gate(BOARD_INIT_STAGE_INPUT_TASK);
+        result = BOARD_INPUT_CHECK_STAGE();
     }
+#endif
     if (result == ESP_OK)
     {
         result = _board_input_create_sync_objects();

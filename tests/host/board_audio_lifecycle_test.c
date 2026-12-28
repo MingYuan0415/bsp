@@ -150,7 +150,13 @@ static void _test_format_and_lifecycle(void)
     assert(fake->codec_create_calls == 0U);
     assert(bsp_audio_start() == ESP_OK);
     assert(fake->i2s_auto_clear_after_cb);
+#ifdef TEST_MOSAICO_AUDIO
+    assert(fake->codec_ctrl_address == 0x32);
+    assert(fake->codec_pa_gain_db == 9.54F);
+#else
     assert(fake->codec_ctrl_address == ES8311_CODEC_DEFAULT_ADDR);
+    assert(fake->codec_pa_gain_db == 6.02F);
+#endif
     assert(fake->codec_mclk_multiple == 384U);
     /* The BSP owns the PA pin outright. Passing it to the codec too gave the
      * pin two owners that reconfigured it at different times, logging a GPIO
@@ -158,7 +164,6 @@ static void _test_format_and_lifecycle(void)
     assert(fake->pa_pin == -1);
     assert(fake->codec_pa_voltage == 3.3F);
     assert(fake->codec_dac_voltage == 3.3F);
-    assert(fake->codec_pa_gain_db == 6.02F);
     _assert_i2s_format(fake, 48000U, 24U, 2U, 384U);
     assert(fake->opened_format.sample_rate == 48000U);
     assert(fake->opened_format.bits_per_sample == 24U);

@@ -32,6 +32,7 @@ typedef struct bsp_display_transport
     uint8_t transaction_queue_depth;   /**< Panel IO transaction capacity. */
     uint8_t data_lines;                /**< Parallel transport data-line count. */
     uint8_t bits_per_pixel;            /**< Physical panel color depth. */
+    uint8_t x_alignment;               /**< Horizontal flush granularity in pixels. Zero means one. */
     bool psram_dma_direct;             /**< Whether panel DMA reads PSRAM directly. */
 } bsp_display_transport_t;
 
@@ -91,7 +92,7 @@ typedef struct bsp_power_info
     uint16_t system_voltage_mv;  /**< System rail millivolts. */
 } bsp_power_info_t;
 
-/** @brief One synchronized QMI8658C IMU sample. */
+/** @brief One synchronized six-axis IMU sample. */
 typedef struct bsp_imu_sample
 {
     int64_t timestamp_us;       /**< Monotonic sample timestamp. */
@@ -117,7 +118,7 @@ typedef struct bsp_audio_config
     uint16_t mclk_multiple;     /**< MCLK multiple of the sample rate. */
 } bsp_audio_config_t;
 
-/** @brief Removable SD filesystem mount settings. */
+/** @brief Filesystem mount settings shared by removable and onboard storage. */
 typedef struct bsp_sd_config
 {
     const char *mount_point;          /**< Absolute VFS path, 2–13 bytes, no trailing slash. */
@@ -125,6 +126,9 @@ typedef struct bsp_sd_config
     int max_files;                    /**< Maximum simultaneously open files. */
     size_t allocation_unit_size;      /**< FAT allocation unit when formatting. */
 } bsp_sd_config_t;
+
+/** @brief Mount contract for the product file volume. */
+typedef bsp_sd_config_t bsp_media_config_t;
 
 /** @brief Transactional BSP lifecycle state. */
 typedef enum
@@ -152,6 +156,10 @@ enum
     BSP_CAPABILITY_AUDIO = (1U << 6),
     BSP_CAPABILITY_SD = (1U << 7),
     BSP_CAPABILITY_CAMERA = (1U << 8),
+    BSP_CAPABILITY_NAND = (1U << 9),
+    BSP_CAPABILITY_MAGNETOMETER = (1U << 10),
+    BSP_CAPABILITY_MOTOR = (1U << 11),
+    BSP_CAPABILITY_STATUS_LED = (1U << 12),
 };
 
 /** @brief Logical board keys. */
@@ -248,6 +256,9 @@ typedef struct bsp_power_ops
     esp_err_t (*get_info)(bsp_power_info_t *info); /**< Read telemetry. */
     esp_err_t (*poll_irq)(uint32_t *status); /**< Consume latched PMU IRQs. */
     esp_err_t (*power_off)(void); /**< Optional; request a PMU shutdown while I2C is live. */
+    /** Optional worker-only diagnostic sample and momentary output requests. */
+    void (*diagnostics)(bool active, bool motor, bool led, float field_ut[2][3], bool valid[2]);
+    bool has_status_led; /**< Whether a software-controlled status LED is fitted. */
 } bsp_power_ops_t;
 
 /** @brief Board IMU operations. */
@@ -279,7 +290,7 @@ typedef struct bsp_audio_ops
     esp_err_t (*set_pa)(bool enabled); /**< Set NS4150B power amplifier. */
 } bsp_audio_ops_t;
 
-/** @brief Board SD card operations. */
+/** @brief Product file volume operations. */
 typedef struct bsp_sd_ops
 {
     bool (*is_available)(void); /**< Report SD wiring availability. */
@@ -304,7 +315,11 @@ typedef struct bsp_sd_ops
      * @return ESP_OK on success; ESP_ERR_INVALID_STATE while unmounted.
      */
     esp_err_t (*get_space)(uint64_t *total_bytes, uint64_t *free_bytes);
+    esp_err_t (*sync)(void); /**< Flush cached media while holding a maintenance lease. */
 } bsp_sd_ops_t;
+
+/** @brief File volume operations. Legacy SD boards use the same contract. */
+typedef bsp_sd_ops_t bsp_media_ops_t;
 
 /** @brief Camera pixel formats. */
 typedef enum bsp_camera_pixel_format
@@ -527,6 +542,9 @@ esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops);
 /** @brief Register complete audio operations during BSP initialization. */
 esp_err_t bsp_hal_register_audio(const bsp_audio_ops_t *ops);
 
+/** @brief Register the product file volume during BSP initialization. */
+esp_err_t bsp_hal_register_media(const bsp_media_ops_t *ops);
+
 /** @brief Register complete SD operations during BSP initialization. */
 esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops);
 
@@ -591,7 +609,10 @@ const bsp_imu_ops_t *bsp_hal_get_imu(void);
 /** @brief Return committed audio operations. */
 const bsp_audio_ops_t *bsp_hal_get_audio(void);
 
-/** @brief Return committed SD operations. */
+/** @brief Return the committed product file volume operations. */
+const bsp_media_ops_t *bsp_hal_get_media(void);
+
+/** @brief Return committed SD operations on boards with a card slot. */
 const bsp_sd_ops_t *bsp_hal_get_sd(void);
 
 /**

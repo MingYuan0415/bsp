@@ -234,26 +234,51 @@ target_compile_options(board_sdspi_test PRIVATE
 
 add_test(NAME board_sdspi_test COMMAND board_sdspi_test)
 
-add_executable(board_audio_lifecycle_test
-    board_audio_lifecycle_test.c
-    audio_fakes/board_audio_fakes.c
-    ../../waveshare/common/board_audio.c
-    ../../waveshare/common/board_audio_format.c
-)
+set(MOSAICO_BOARD ../../espressif/esp-mosaico)
+function(add_board_audio_test target board)
+    add_executable(${target}
+        board_audio_lifecycle_test.c
+        audio_fakes/board_audio_fakes.c
+        ../../waveshare/common/board_audio.c
+        ../../waveshare/common/board_audio_format.c)
+    target_include_directories(${target} PRIVATE audio_fakes/include ${board})
+    target_compile_features(${target} PRIVATE c_std_11)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
 
-target_include_directories(board_audio_lifecycle_test PRIVATE
-    audio_fakes/include
-    ../../waveshare/esp32-s3-touch-amoled-1.8
-)
+add_board_audio_test(board_audio_lifecycle_test ../../waveshare/esp32-s3-touch-amoled-1.8)
+add_board_audio_test(board_mosaico_audio_test ${MOSAICO_BOARD})
+target_compile_definitions(board_mosaico_audio_test PRIVATE TEST_MOSAICO_AUDIO=1)
 
-target_compile_features(board_audio_lifecycle_test PRIVATE c_std_11)
-target_compile_options(board_audio_lifecycle_test PRIVATE
-    -Wall
-    -Wextra
-    -Werror
-)
+function(add_mosaico_test target)
+    add_executable(${target} ${target}.c ${ARGN})
+    target_include_directories(${target} PRIVATE ${MOSAICO_BOARD})
+    target_compile_features(${target} PRIVATE c_std_11)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
 
-add_test(NAME board_audio_lifecycle_test COMMAND board_audio_lifecycle_test)
+add_mosaico_test(board_mosaico_revision_test ${MOSAICO_BOARD}/board_revision.c)
+add_mosaico_test(board_mosaico_usb_sequence_test)
+add_mosaico_test(board_mosaico_nand_header_test)
+add_mosaico_test(board_mosaico_gauge_test ${MOSAICO_BOARD}/board_gauge.c)
+target_include_directories(board_mosaico_gauge_test PRIVATE fakes ../../include)
+add_mosaico_test(board_mosaico_sensors_test
+    mosaico_fakes/bmm150_fake.c
+    mosaico_fakes/bmi270_fake.c
+    ${MOSAICO_BOARD}/board_revision.c
+    ${MOSAICO_BOARD}/board_sensors.c)
+target_include_directories(board_mosaico_sensors_test PRIVATE mosaico_fakes fakes ../../include)
+target_link_libraries(board_mosaico_sensors_test PRIVATE m)
+add_mosaico_test(board_mosaico_lifecycle_test
+    board_mosaico_display_test.c
+    ../../src/bsp_hal.c
+    ${MOSAICO_BOARD}/board_init.c
+    ${MOSAICO_BOARD}/board_revision.c
+    ${MOSAICO_BOARD}/board_display.c)
+target_include_directories(board_mosaico_lifecycle_test BEFORE PRIVATE
+    mosaico_fakes fakes ../../include)
 
 add_executable(board_display_lease_test
     board_display_lease_test.c
@@ -317,7 +342,14 @@ set(BSP_C_TEST_TARGETS
     board_rtc_alarm_test
     board_audio_format_test
     board_sdspi_test
-    board_audio_lifecycle_test)
+    board_audio_lifecycle_test
+    board_mosaico_audio_test
+    board_mosaico_gauge_test
+    board_mosaico_lifecycle_test
+    board_mosaico_sensors_test
+    board_mosaico_revision_test
+    board_mosaico_usb_sequence_test
+    board_mosaico_nand_header_test)
 foreach(target IN LISTS BSP_C_TEST_TARGETS)
     target_compile_options(${target} PRIVATE -Wpedantic -UNDEBUG)
 endforeach()

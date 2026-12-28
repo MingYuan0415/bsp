@@ -16,14 +16,17 @@ if(NOT EXISTS "${BOARD_PATH}/${MT_BOARD_DOCUMENTS}")
 endif()
 set(BOARD_SOURCES
     "src/bsp_hal.c"
-    "${BOARD_COMMON_PATH}/mt_axp2101.cpp"
-    "${BOARD_COMMON_PATH}/board_sd_volume.c"
     "${BOARD_COMMON_PATH}/board_audio_format.c"
     "${BOARD_COMMON_PATH}/board_audio.c"
     "${BOARD_COMMON_PATH}/board_input_common.c"
-    "${BOARD_COMMON_PATH}/board_power_common.c"
-    "${XPOWERSLIB_ROOT}/src/XPowersLibInterface.cpp"
 )
+if(MT_BOARD_VENDOR STREQUAL "waveshare")
+    list(APPEND BOARD_SOURCES
+        "${BOARD_COMMON_PATH}/mt_axp2101.cpp"
+        "${BOARD_COMMON_PATH}/board_sd_volume.c"
+        "${BOARD_COMMON_PATH}/board_power_common.c"
+        "${XPOWERSLIB_ROOT}/src/XPowersLibInterface.cpp")
+endif()
 foreach(board_source IN LISTS MT_BOARD_SOURCES)
     list(APPEND BOARD_SOURCES "${BOARD_PATH}/${board_source}")
 endforeach()
@@ -38,10 +41,11 @@ idf_component_register(
     PRIV_REQUIRES ${MT_BOARD_PRIVATE_REQUIRES}
 )
 
-target_include_directories(${COMPONENT_LIB} SYSTEM PRIVATE
-    "${XPOWERSLIB_ROOT}/src"
-    "${XPOWERSLIB_ROOT}/src/REG"
-)
+if(MT_BOARD_VENDOR STREQUAL "waveshare")
+    target_include_directories(${COMPONENT_LIB} SYSTEM PRIVATE
+        "${XPOWERSLIB_ROOT}/src"
+        "${XPOWERSLIB_ROOT}/src/REG")
+endif()
 
 if(MT_BOARD_CAPABILITY_DEFINES)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE

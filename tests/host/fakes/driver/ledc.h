@@ -3,6 +3,9 @@
 #include <stdint.h>
 #include "esp_err.h"
 #define LEDC_LOW_SPEED_MODE 0
+#define LEDC_TIMER_1 1
+#define LEDC_CHANNEL_1 1
+#define LEDC_TIMER_8_BIT 8
 #define LEDC_TIMER_0 0
 #define LEDC_CHANNEL_0 0
 #define LEDC_TIMER_10_BIT 10

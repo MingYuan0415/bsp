@@ -16,3 +16,11 @@ mapping and resource lifecycle all live in
 The full MIT license text is in `XPowersLib/LICENSE`; distributing this
 snapshot must also retain the copyright and license notices in its source
 files.
+
+The CO5300 initialization table in
+`espressif/esp-mosaico/board_display.c` is adapted from
+[Espressif ESP-Mosaico BSP](https://github.com/esp-mosaico/esp-mosaico-bsp)
+0.2.1, `components/esp-mosaico-bsp/onboard/display.c`, copyright 2026
+Espressif Systems (Shanghai) CO LTD. The modified sequence leaves the
+panel dark until the first display commit. The Apache License 2.0 is
+included in `espressif/esp-mosaico/LICENSE.Apache-2.0`.

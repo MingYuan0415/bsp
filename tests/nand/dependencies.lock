@@ -1,0 +1,31 @@
+dependencies:
+  espressif/dhara:
+    component_hash: a02e736788aaadff982b4f8d88167cc6aa5158a19624523c86e7cbe97bac85c3
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.1.1
+  espressif/spi_nand_flash:
+    component_hash: 7a2ac149edbf5cb2a793566a78b0d5112bc01e3bc1865b9d998dd0fdf470271f
+    dependencies:
+    - name: espressif/dhara
+      registry_url: https://components.espressif.com
+      require: private
+      version: 1.*
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.5.1
+  idf:
+    source:
+      type: idf
+    version: 6.1.1
+direct_dependencies:
+- espressif/spi_nand_flash
+manifest_hash: 1fd114373aaa3d15a358e890d1c7ae14d55f0202ca4a8848afe8aa33d6fe6def
+target: linux
+version: 3.0.0

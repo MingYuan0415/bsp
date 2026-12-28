@@ -35,7 +35,6 @@
 #define BOARD_AUDIO_CODEC_PA_REVERTED (false)
 #define BOARD_AUDIO_CODEC_PA_VOLTAGE (3.3f)
 #define BOARD_AUDIO_CODEC_DAC_VOLTAGE (3.3f)
-#define BOARD_AUDIO_CODEC_PA_GAIN_DB (6.02f)
 
 typedef struct board_audio_context
 {
@@ -335,7 +334,7 @@ static esp_err_t _create_codec_locked(void)
         audio_codec_i2c_cfg_t i2c_config =
         {
             .port = BOARD_AUDIO_I2C_PORT,
-            .addr = ES8311_CODEC_DEFAULT_ADDR,
+            .addr = BOARD_AUDIO_CODEC_ADDRESS,
             .bus_handle = s_audio.i2c_bus,
             /* Keep the ES8311 register burst short on the shared sensor bus. */
             .clock_speed_hz = BOARD_AUDIO_I2C_SPEED_HZ,
@@ -376,7 +375,7 @@ static esp_err_t _create_codec_locked(void)
             .codec_dac_voltage = BOARD_AUDIO_CODEC_DAC_VOLTAGE,
             .pa_gain = BOARD_AUDIO_CODEC_PA_GAIN_DB,
         },
-        .no_dac_ref = false,
+        .no_dac_ref = BOARD_AUDIO_CODEC_NO_DAC_REF,
         .mclk_div = _effective_mclk_multiple(&s_audio.config),
     };
     s_audio.codec_if = es8311_codec_new(&codec_config);

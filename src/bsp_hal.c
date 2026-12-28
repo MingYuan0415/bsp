@@ -19,7 +19,7 @@ static bsp_power_ops_t  s_power_ops;
 static bsp_input_ops_t  s_input_ops;
 static bsp_imu_ops_t    s_imu_ops;
 static bsp_audio_ops_t  s_audio_ops;
-static bsp_sd_ops_t     s_sd_ops;
+static bsp_media_ops_t     s_media_ops;
 static bsp_camera_ops_t s_camera_ops;
 
 static bool s_screen_valid = false;
@@ -28,7 +28,7 @@ static bool s_power_valid  = false;
 static bool s_input_valid  = false;
 static bool s_imu_valid    = false;
 static bool s_audio_valid  = false;
-static bool s_sd_valid     = false;
+static bool s_media_valid     = false;
 static bool s_camera_valid = false;
 
 static bsp_display_port_t s_display_port = {0};
@@ -52,7 +52,7 @@ static void _bsp_hal_clear_registry(void)
     memset(&s_input_ops, 0, sizeof(s_input_ops));
     memset(&s_imu_ops, 0, sizeof(s_imu_ops));
     memset(&s_audio_ops, 0, sizeof(s_audio_ops));
-    memset(&s_sd_ops, 0, sizeof(s_sd_ops));
+    memset(&s_media_ops, 0, sizeof(s_media_ops));
     memset(&s_camera_ops, 0, sizeof(s_camera_ops));
     memset(&s_display_port, 0, sizeof(s_display_port));
     memset(&s_display_lease, 0, sizeof(s_display_lease));
@@ -63,7 +63,7 @@ static void _bsp_hal_clear_registry(void)
     s_input_valid = false;
     s_imu_valid = false;
     s_audio_valid = false;
-    s_sd_valid = false;
+    s_media_valid = false;
     s_camera_valid = false;
     s_capabilities = BSP_CAPABILITY_NONE;
 }
@@ -570,7 +570,7 @@ const bsp_audio_ops_t *bsp_hal_get_audio(void)
     return ops;
 }
 
-esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
+esp_err_t bsp_hal_register_media(const bsp_media_ops_t *ops)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
     if (ops == NULL || ops->is_available == NULL || ops->mount == NULL ||
@@ -587,8 +587,8 @@ esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
         result = ESP_ERR_INVALID_STATE;
         goto exit;
     }
-    memcpy(&s_sd_ops, ops, sizeof(s_sd_ops));
-    s_sd_valid = true;
+    memcpy(&s_media_ops, ops, sizeof(s_media_ops));
+    s_media_valid = true;
     result = ESP_OK;
 
 exit:
@@ -596,13 +596,23 @@ exit:
     return result;
 }
 
-const bsp_sd_ops_t *bsp_hal_get_sd(void)
+const bsp_media_ops_t *bsp_hal_get_media(void)
 {
     taskENTER_CRITICAL(&s_registry_lock);
-    const bsp_sd_ops_t *ops =
-        (s_init_state == BSP_INIT_STATE_READY && s_sd_valid) ? &s_sd_ops : NULL;
+    const bsp_media_ops_t *ops =
+        (s_init_state == BSP_INIT_STATE_READY && s_media_valid) ? &s_media_ops : NULL;
     taskEXIT_CRITICAL(&s_registry_lock);
     return ops;
+}
+
+esp_err_t bsp_hal_register_sd(const bsp_sd_ops_t *ops)
+{
+    return bsp_hal_register_media(ops);
+}
+
+const bsp_sd_ops_t *bsp_hal_get_sd(void)
+{
+    return (bsp_get_capabilities() & BSP_CAPABILITY_SD) ? bsp_hal_get_media() : NULL;
 }
 
 esp_err_t bsp_hal_register_camera(const bsp_camera_ops_t *ops)

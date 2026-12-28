@@ -17,6 +17,7 @@
 #include "board_tca9554.h"
 #include "board_imu.h"
 
+#define BOARD_INPUT_CHECK_STAGE() board_init_stage_gate(BOARD_INIT_STAGE_INPUT_TASK)
 #define BOARD_INPUT_HOME_GPIO GPIO_NUM_0
 #define BOARD_INPUT_PIN_MASK (1ULL << BOARD_INPUT_HOME_GPIO)
 

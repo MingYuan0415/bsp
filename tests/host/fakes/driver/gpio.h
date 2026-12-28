@@ -4,6 +4,18 @@
 /** @brief Host-test GPIO number representation. */
 typedef int gpio_num_t;
 
+typedef int gpio_mode_t;
+#define GPIO_NUM_9 9
+#define GPIO_NUM_36 36
+#define GPIO_NUM_51 51
+#define GPIO_NUM_57 57
+#define GPIO_NUM_60 60
+#define GPIO_MODE_OUTPUT 2
+#define GPIO_MODE_OUTPUT_OD 3
+int gpio_set_level(gpio_num_t pin, unsigned level);
+int gpio_hold_en(gpio_num_t pin);
+int gpio_hold_dis(gpio_num_t pin);
+
 #define GPIO_NUM_NC (-1)
 #define GPIO_NUM_0  0
 #define GPIO_NUM_4  4

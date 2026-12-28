@@ -7,10 +7,10 @@
 extern "C" {
 #endif
 
-/** @brief Initialize the Waveshare ES8311/NS4150B audio path. */
+/** @brief Initialize the board ES8311/NS4150B audio path. */
 esp_err_t board_audio_init(void *i2c_bus);
 
-/** @brief Release the Waveshare audio path. */
+/** @brief Release the board audio path. */
 esp_err_t board_audio_deinit(void);
 
 #ifdef __cplusplus

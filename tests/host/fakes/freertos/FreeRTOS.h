@@ -10,6 +10,7 @@ typedef int portMUX_TYPE;
 #define taskENTER_CRITICAL(mux) ((void)(mux))
 #define taskEXIT_CRITICAL(mux) ((void)(mux))
 
+#define portMAX_DELAY UINT32_MAX
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
 
 #endif /* __FREERTOS_FREERTOS_H__ */
