@@ -57,3 +57,27 @@ documents:
     sha256: "N/A"
     redistribution: link-only
     scope: [audio]
+  - id: esp-mosaico-camera
+    title: "ESP-Mosaico camera module user guide"
+    revision: "V1.2 and V1.4"
+    url: "https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html"
+    retrieved: "2026-12-28"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [camera]
+  - id: esp-mosaico-ov3640
+    title: "ESP-Mosaico OV3640 camera board schematic"
+    revision: "V1.2"
+    url: "https://dl.espressif.com/ae/mosaico/hardware/SCH_SCH_ESP_Mosaico_OV3640_CameraBoard_V1_2_2026-09-21.pdf"
+    retrieved: "2026-12-28"
+    sha256: "a472eed5b60e88b6f59ef352419f15e222cf1e06b1dec92a9ad26349fb5325a1"
+    redistribution: link-only
+    scope: [camera]
+  - id: esp-mosaico-sc101iot
+    title: "ESP-Mosaico SC101IOT camera board schematic"
+    revision: "V1.4"
+    url: "https://dl.espressif.com/ae/mosaico/hardware/SCH_SCH_ESP_Mosaico_SC101IOT_CameraBoard_V1_4A_2026-09-21.pdf"
+    retrieved: "2026-12-28"
+    sha256: "b77254945650304ce3525b981e8032b0f25f9060068defc905d3c2f0ce18d0ee"
+    redistribution: link-only
+    scope: [camera]

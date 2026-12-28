@@ -3,6 +3,7 @@
 
 #include "board_init.h"
 #include "board_media.h"
+#include "board_camera.h"
 #include "board_audio.h"
 #include "board_audio_ops.h"
 #include "board_input_common.h"
@@ -206,6 +207,7 @@ esp_err_t board_init(void)
     if (result == ESP_OK)
     {
         s_caps |= BSP_CAPABILITY_NAND;
+        result = board_camera_init(s_revision, s_bus, &s_caps);
     }
     return result;
 }
@@ -216,7 +218,11 @@ esp_err_t board_deinit(void)
     {
         return ESP_OK;
     }
-    esp_err_t result = board_media_deinit();
+    esp_err_t result = board_camera_deinit();
+    if (result == ESP_OK)
+    {
+        result = board_media_deinit();
+    }
     if (result == ESP_OK)
     {
         result = board_audio_deinit();

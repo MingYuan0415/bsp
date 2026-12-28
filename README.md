@@ -15,7 +15,7 @@ RGB565 capture. The ESP-Mosaico backend targets CoreBoard revisions V1.0 and
 V1.2 and provides a 480 x 480 CO5300 QSPI AMOLED, CST9220 touch, the AI key,
 SAM8108-handled POWER key, BQ27220 gauge, BMI270 IMU, two BMM150 magnetometers,
 motor/status-LED diagnostics, optional ES8311 audio, an on-board SPI NAND FAT
-volume and a TinyUSB CDC ACM console. The radio is not part of this component: the P4 board
+volume, an optional H2 DVP camera and a TinyUSB CDC ACM console. The radio is not part of this component: the P4 board
 reaches Wi-Fi and BLE through the on-board ESP32-C6 over ESP-Hosted SDIO, which
 the root project configures and initializes.
 
@@ -37,12 +37,12 @@ the root project configures and initializes.
   optional OV5647 camera backend (`board_camera.c`).
 - `espressif/esp-mosaico/`: ESP32-S31 revision pin maps, CO5300 QSPI display
   and CST9220 touch, BMI270/BMM150 sensors, BQ27220 gauge and diagnostics,
-  on-board SPI NAND media and the USB CDC console.
+  on-board SPI NAND media, the left DVP camera and the USB CDC console.
 - `<vendor>/<board>/docs/documents.yaml`: the board's official document
   registry (source URL, revision, retrieval date, scope and redistribution
   state). PDFs are `link-only` by default; legally obtained local copies live
   under `docs-local/`, which is ignored by Git.
-- `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI, SDMMC and P4 camera tests.
+- `tests/host/`: display, PMU, RTC, IMU, audio, SDSPI, SDMMC and P4/Mosaico camera tests.
 - `tests/device/` contains an optional standalone benchmark for the S3 and P4
   boards.
 - `XPowersLib/src/`: pinned snapshot of the third-party PMU library.
@@ -60,7 +60,7 @@ set(EXTRA_COMPONENT_DIRS layers/bsp)
 `idf_component.yml` resolves `esp_io_expander` and `esp_lcd_sh8601` for the
 ESP32-S3 board and `esp_lcd_st7796` for the ESP32-P4 board; the ESP-Mosaico
 manifest requires `esp_lcd_co5300`, `esp_lcd_touch_cst9220`, `bmi270_sensor`,
-`bmm150`, `spi_nand_flash` and `esp_tinyusb`.
+`bmm150`, `spi_nand_flash`, `esp_cam_sensor`, `esp_sccb_intf` and `esp_tinyusb`.
 `esp_lcd_touch_ft5x06` (S3/P4) and `esp_codec_dev` are shared. The consuming
 project must also provide the local `mt_log` component. The S3 board enables
 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER` so SDSPI can map EXIO7 to a virtual CS
@@ -193,7 +193,26 @@ releases media, audio, sensors, input and display before deleting the bus.
 | Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`, I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40, PA GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO at 20 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| Left H2 camera | D0–D7 on GPIO16/15/33/4/14/12/18/13, VSYNC55, DE19, PCLK17. RESET53 is active low, PWDN48 active high, flash GPIO34 open drain active low. | `bsp_hal_get_camera()` |
 | USB CDC | TinyUSB buffers up to 16 KiB of early logs. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
+
+Both CoreBoard revisions accept either [camera PCB](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html).
+V1.0 shares I2C0. V1.2 opens I2C1 for the slot. Both use SDA0/SCL1.
+Before claiming camera pins the BSP checks the EEPROM at `0x50`, type
+`0x07` and all three CRCs. The sensor driver checks the chip ID at
+`0x3c` (OV3640, camera V1.2, 24 MHz) or `0x68` (SC101IOT, camera V1.4,
+20 MHz). The oscillator is on the module. D2 and flash share the USB
+Serial/JTAG pads. Application CDC uses the independent USB HS OTG port.
+
+`start()` wakes the sensor and selects 640 x 480 UYVY at 30 fps on OV3640
+or 15 fps on SC101IOT. The latter uses zero PCLK delay. The IDF 6.1 DVP
+controller uses VSYNC for EOF and reserves one additional row for the DMA
+tail. The public frame contains only the active 480 rows. Two buffers and
+the controller's backup keep DMA off the single borrowed frame. The driver
+discards startup frames and checks a sentinel in the unused right margin
+for incomplete transfers. `stop()` turns off the light, resets the sensor
+and drains the borrow before deleting the controller. A stop timeout keeps
+the buffers available for release and retry.
 
 The BQ27220 reader checks each standard command before publishing a sample.
 A failed transfer invalidates the sample. An absent battery reports −1 percent.
@@ -312,7 +331,9 @@ The optional camera (`bsp_hal_get_camera()`, `BSP_CAPABILITY_CAMERA`) probes onl
 during `bsp_init()` and starts streaming only when `start()` is called. Check the
 capability bit, a non-NULL operation table and `is_available()` before use, and
 stop all consumers before `bsp_deinit()`; never create or delete the shared I2C0
-bus through the camera API. `start()` maps three MMAP buffers into an RGB565
+bus through the camera API.
+
+On P4, `start()` maps three MMAP buffers into an RGB565
 1280 x 960 stream (`ESP_ERR_NO_MEM` on buffer/REQBUFS `ENOMEM`, other failures as
 `ESP_FAIL`, unexpected G_FMT geometry/format as `ESP_ERR_INVALID_RESPONSE`).
 `acquire_frame()` borrows one frame view owned by the BSP: at most one frame may
@@ -383,7 +404,9 @@ path and the transport descriptor mapping it consumes.
 The Mosaico fixtures cover both pin maps, unknown revisions, rail and touch
 failures, panel visibility and brightness, AI wiring, ES8311 parameters and
 lifecycle, BMI270 and both BMM150 readouts and failures, BQ27220 transfer
-errors, CDC sequences and NAND header validation.
+errors, CDC sequences and NAND header validation. Camera tests exercise
+EEPROM validation, both SCCB drivers, GPIO ownership, short DVP frames,
+borrowed-frame isolation, failed starts and teardown retries.
 
 A separate ESP-IDF Linux test runs the production media code over a
 128 MiB emulated NAND with Dhara, FatFs and VFS. In a Linux IDF shell with
@@ -409,6 +432,9 @@ Hardware checks on both Mosaico revisions include cold boot, partial
 refresh and touch at the edges, AI wake, record and playback, power
 readings, IMU axes, two magnetic field readings, motor pulse, NAND
 remount and CDC re-enumeration. V1.0 also has an LED pulse test.
+For each camera PCB check cold detection, image orientation and color,
+flash timing, mirror, PNG playback, repeated open/close and USB restart
+while previewing. Repeat boot with H2 empty.
 
 On Waveshare boards display verification includes the
 GPIO13 TE pulse, full-screen/partial refresh and repeated screen-off/wake; IMU

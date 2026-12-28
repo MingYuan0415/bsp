@@ -18,6 +18,10 @@ int gpio_hold_dis(gpio_num_t pin);
 
 #define GPIO_NUM_NC (-1)
 #define GPIO_NUM_0  0
+#define GPIO_NUM_1  1
+#define GPIO_NUM_34 34
+#define GPIO_NUM_48 48
+#define GPIO_NUM_53 53
 #define GPIO_NUM_4  4
 #define GPIO_NUM_5  5
 #define GPIO_NUM_6  6
@@ -48,6 +52,7 @@ typedef struct
 } gpio_config_t;
 int gpio_config(const gpio_config_t *config);
 int gpio_reset_pin(gpio_num_t pin);
+int gpio_sleep_sel_dis(gpio_num_t pin);
 int gpio_pullup_dis(gpio_num_t pin);
 #define GPIO_INTR_DISABLE 0
 #define GPIO_INTR_POSEDGE 1

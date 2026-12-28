@@ -14,6 +14,14 @@ dependencies:
     version: "^1.5.0"
     rules:
       - if: "target == esp32p4"
+  espressif/esp_cam_sensor:
+    version: "2.7.0"
+    rules:
+      - if: "target == esp32s31"
+  espressif/esp_sccb_intf:
+    version: "1.0.1"
+    rules:
+      - if: "target == esp32s31"
   espressif/esp_video:
     version: "2.6.0"
     rules:

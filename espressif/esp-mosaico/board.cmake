@@ -12,10 +12,12 @@ set(MT_BOARD_DISPLAY_PROFILE "board_display_profile.h")
 set(MT_BOARD_DEFAULT_PRODUCT "mosaico_reference")
 set(MT_BOARD_DOCUMENTS "docs/documents.yaml")
 set(MT_BOARD_HAL_CAPABILITIES
-    display touch input ai_key power imu audio media nand magnetometer motor
+    display touch input ai_key power imu audio media nand magnetometer motor camera
 )
 set(MT_BOARD_SOURCES
     board_init.c
+    board_camera.c
+    board_camera_dvp.c
     board_revision.c
     board_display.c
     board_sensors.c
@@ -36,6 +38,10 @@ set(MT_BOARD_PRIVATE_REQUIRES
     espressif__bmm150
     espressif__spi_nand_flash
     espressif__esp_tinyusb
+    espressif__esp_cam_sensor
+    espressif__esp_sccb_intf
+    esp_driver_cam
+    esp_hal_usb
     esp_driver_gpio
     esp_driver_i2c
     esp_driver_i2s

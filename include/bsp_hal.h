@@ -325,6 +325,7 @@ typedef bsp_sd_ops_t bsp_media_ops_t;
 typedef enum bsp_camera_pixel_format
 {
     BSP_CAMERA_PIXEL_FORMAT_RGB565 = 0, /**< Native little-endian RGB565. */
+    BSP_CAMERA_PIXEL_FORMAT_UYVY, /**< Packed BT.601 limited-range U0 Y0 V0 Y1. */
 } bsp_camera_pixel_format_t;
 
 /**
@@ -357,7 +358,7 @@ typedef struct bsp_camera_frame
 typedef struct bsp_camera_ops
 {
     bool (*is_available)(void); /**< Report whether the camera was probed and is usable. */
-    esp_err_t (*start)(void);   /**< Allocate buffers and start the RGB565 stream. */
+    esp_err_t (*start)(void);   /**< Allocate buffers and start the sensor stream. */
     esp_err_t (*stop)(void);    /**< Request stop, await frame return, then release resources. */
     /**
      * @brief Dequeue the next frame while streaming is active.
@@ -379,6 +380,8 @@ typedef struct bsp_camera_ops
      *         ESP_ERR_INVALID_STATE when no frame is currently held.
      */
     esp_err_t (*release_frame)(bsp_camera_frame_t *frame);
+    /** @brief Optional continuous fill light. stop() always extinguishes it. */
+    esp_err_t (*set_light)(bool enabled);
 } bsp_camera_ops_t;
 
 /** @brief Board input registration and sleep-handshake operations. */

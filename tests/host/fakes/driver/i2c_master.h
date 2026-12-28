@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "esp_err.h"
 #define I2C_NUM_0 0
+#define I2C_NUM_1 1
 #define I2C_CLK_SRC_DEFAULT 0
 typedef void *i2c_master_bus_handle_t;
 typedef struct

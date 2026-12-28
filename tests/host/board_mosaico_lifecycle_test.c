@@ -5,6 +5,7 @@
 #include "board_audio.h"
 #include "board_input_common.h"
 #include "board_media.h"
+#include "board_camera.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_efuse.h"
@@ -30,6 +31,11 @@ static struct
     bool input;
     bool sensors;
     bool media;
+    bool camera_present;
+    bool camera_fail;
+    bool camera;
+    unsigned camera_inits;
+    unsigned camera_deinits;
 } s_state;
 
 const char *esp_err_to_name(esp_err_t error)
@@ -157,7 +163,8 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *config, i2c_master_b
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus)
 {
     assert(s_state.native && bus == &s_state.native);
-    assert(!s_state.media && !s_state.sensors && !s_state.input);
+    assert(!s_state.media && !s_state.sensors && !s_state.input && !s_state.camera);
+    assert(s_state.camera_deinits == s_state.camera_inits);
     mosaico_display_assert_released();
     s_state.native = false;
     return ESP_OK;
@@ -221,15 +228,61 @@ esp_err_t board_media_init(void)
 
 esp_err_t board_media_deinit(void)
 {
+    assert(s_state.camera_deinits == s_state.camera_inits && !s_state.camera);
     s_state.media = false;
     return ESP_OK;
 }
 
-static void _test_init(uint16_t version, bool fail_update, bool fail_touch, esp_err_t expected)
+esp_err_t board_camera_init(const board_revision_t *rev, i2c_master_bus_handle_t bus,
+                            bsp_capabilities_t *capabilities)
+{
+    assert(s_state.media && s_state.native && bus == &s_state.native);
+    assert(rev->hw_version == s_state.version && capabilities != NULL);
+    assert(s_state.camera_inits == 0);
+    s_state.camera_inits++;
+    s_state.camera = true;
+    if (s_state.camera_fail)
+    {
+        return ESP_FAIL;
+    }
+    if (s_state.camera_present)
+    {
+        *capabilities |= BSP_CAPABILITY_CAMERA;
+    }
+    return ESP_OK;
+}
+
+esp_err_t board_camera_deinit(void)
+{
+    if (!s_state.camera)
+    {
+        return ESP_OK;
+    }
+    assert(s_state.native && s_state.media);
+    s_state.camera_deinits++;
+    s_state.camera = false;
+    return ESP_OK;
+}
+
+typedef enum
+{
+    TEST_SCENARIO_NORMAL,
+    TEST_SCENARIO_FAIL_RAIL,
+    TEST_SCENARIO_FAIL_TOUCH,
+    TEST_SCENARIO_CAMERA_PRESENT,
+    TEST_SCENARIO_CAMERA_FAIL,
+} test_scenario_t;
+
+static void _test_init(uint16_t version, test_scenario_t scenario, esp_err_t expected)
 {
     memset(&s_state, 0, sizeof(s_state));
     s_state.version = version;
-    s_state.fail_update = fail_update;
+    s_state.fail_update = scenario == TEST_SCENARIO_FAIL_RAIL;
+    bool fail_touch = scenario == TEST_SCENARIO_FAIL_TOUCH;
+    bool camera_present = scenario == TEST_SCENARIO_CAMERA_PRESENT ||
+                          scenario == TEST_SCENARIO_CAMERA_FAIL;
+    s_state.camera_present = camera_present;
+    s_state.camera_fail = scenario == TEST_SCENARIO_CAMERA_FAIL;
     bool v10 = version == 0x0100;
     mosaico_display_expect(&s_state.native, v10 ? 44 : 42, v10 ? 42 : 44, fail_touch);
     assert(bsp_init() == expected);
@@ -237,7 +290,8 @@ static void _test_init(uint16_t version, bool fail_update, bool fail_touch, esp_
     {
         assert(bsp_is_initialized() && s_state.media);
         assert(bsp_get_capabilities() == (BSP_CAPABILITY_DISPLAY | BSP_CAPABILITY_TOUCH |
-                                          BSP_CAPABILITY_INPUT | BSP_CAPABILITY_NAND));
+                                          BSP_CAPABILITY_INPUT | BSP_CAPABILITY_NAND |
+                                          (camera_present ? BSP_CAPABILITY_CAMERA : 0)));
         assert(bsp_hal_get_audio() == NULL);
         bool active = true;
         assert(board_input_read_power(&active) == ESP_OK && !active);
@@ -250,14 +304,17 @@ static void _test_init(uint16_t version, bool fail_update, bool fail_touch, esp_
         mosaico_display_assert_released();
     }
     assert(bsp_deinit() == ESP_OK && bsp_get_capabilities() == BSP_CAPABILITY_NONE);
-    assert(!s_state.input && !s_state.native && !s_state.media);
+    assert(!s_state.input && !s_state.native && !s_state.media && !s_state.camera);
+    unsigned want_camera_inits = (!s_state.fail_update && !fail_touch &&
+                                  expected != ESP_ERR_NOT_SUPPORTED) ? 1 : 0;
+    assert(s_state.camera_inits == want_camera_inits && s_state.camera_deinits == want_camera_inits);
     if (expected == ESP_ERR_NOT_SUPPORTED)
     {
         assert(s_state.updates == 0 && !s_state.stopped);
         assert(!s_state.writes[56] && !s_state.writes[57] && !s_state.writes[60]);
         return;
     }
-    assert(s_state.updates == (fail_update ? 10U : 50U));
+    assert(s_state.updates == (s_state.fail_update ? 10U : 50U));
     assert(s_state.modes[57] == GPIO_MODE_OUTPUT_OD && s_state.levels[57] == 1);
     assert(s_state.modes[60] == GPIO_MODE_OUTPUT && s_state.levels[60] == 1 && !s_state.held[60]);
     assert(s_state.levels[56] == 0);
@@ -265,10 +322,13 @@ static void _test_init(uint16_t version, bool fail_update, bool fail_touch, esp_
 
 int main(void)
 {
-    _test_init(0x0101, false, false, ESP_ERR_NOT_SUPPORTED);
-    _test_init(0x0100, true, false, ESP_FAIL);
-    _test_init(0x0102, false, true, ESP_ERR_TIMEOUT);
-    _test_init(0x0100, false, false, ESP_OK);
-    _test_init(0x0102, false, false, ESP_OK);
+    _test_init(0x0101, TEST_SCENARIO_NORMAL, ESP_ERR_NOT_SUPPORTED);
+    _test_init(0x0100, TEST_SCENARIO_FAIL_RAIL, ESP_FAIL);
+    _test_init(0x0102, TEST_SCENARIO_FAIL_TOUCH, ESP_ERR_TIMEOUT);
+    _test_init(0x0100, TEST_SCENARIO_NORMAL, ESP_OK);
+    _test_init(0x0102, TEST_SCENARIO_NORMAL, ESP_OK);
+    _test_init(0x0100, TEST_SCENARIO_CAMERA_PRESENT, ESP_OK);
+    _test_init(0x0102, TEST_SCENARIO_CAMERA_PRESENT, ESP_OK);
+    _test_init(0x0102, TEST_SCENARIO_CAMERA_FAIL, ESP_FAIL);
     return 0;
 }

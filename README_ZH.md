@@ -2,7 +2,7 @@
 
 # MicroTech BSP
 
-本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8**、**Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** 和 **Espressif ESP-Mosaico（ESP32-S31）**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）。ESP-Mosaico 后端面向 CoreBoard V1.0 和 V1.2，提供 480 x 480 CO5300 QSPI AMOLED、CST9220 触摸、AI 键、由 SAM8108 处理的 POWER 键、BQ27220 电量计、BMI270 IMU、两个 BMM150 磁力计、电机/状态 LED 诊断、可选 ES8311 音频、板载 SPI NAND FAT 卷和 TinyUSB CDC ACM 串口控制台；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
+本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8**、**Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** 和 **Espressif ESP-Mosaico（ESP32-S31）**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）。ESP-Mosaico 后端面向 CoreBoard V1.0 和 V1.2，提供 480 x 480 CO5300 QSPI AMOLED、CST9220 触摸、AI 键、由 SAM8108 处理的 POWER 键、BQ27220 电量计、BMI270 IMU、两个 BMM150 磁力计、电机/状态 LED 诊断、可选 ES8311 音频、板载 SPI NAND FAT 卷、可选 H2 DVP 摄像头和 TinyUSB CDC ACM 串口控制台；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
 
 ## 目录结构
 
@@ -12,9 +12,9 @@
 - `waveshare/common/` 共享输入任务、按键消抖、音频流、电源生命周期、AXP2101 和 FAT 卷管理。引脚、供电配置、IRQ 接线和存储总线由各板后端管理。
 - `waveshare/esp32-s3-touch-amoled-1.8/`：板级引脚、驱动封装和资源初始化/回滚实现。
 - `waveshare/esp32-p4-wifi6-touch-lcd-3.5/`：ESP32-P4 引脚、ST7796 SPI 显示、FT6336 触摸、按键输入、AXP2101 电源、ES8311 音频、SDMMC 存储和可选 OV5647 摄像头后端（`board_camera.c`）。
-- `espressif/esp-mosaico/`：ESP32-S31 版本引脚表、CO5300 QSPI 显示和 CST9220 触摸、BMI270/BMM150 传感器、BQ27220 电量计与诊断、板载 SPI NAND 媒体和 USB CDC 控制台。
+- `espressif/esp-mosaico/`：ESP32-S31 版本引脚表、CO5300 QSPI 显示和 CST9220 触摸、BMI270/BMM150 传感器、BQ27220 电量计与诊断、板载 SPI NAND 媒体、左侧 DVP 摄像头和 USB CDC 控制台。
 - `<vendor>/<board>/docs/documents.yaml`：板卡官方资料登记表（来源 URL、版本、获取日期、适用范围和再分发状态）。PDF 默认 `link-only`；合法获取的本地副本放在被 Git 忽略的 `docs-local/`。
-- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI、SDMMC 和 P4 摄像头测试。
+- `tests/host/`：不依赖真机的显示、PMU、RTC、IMU、音频、SDSPI、SDMMC、P4 和 Mosaico 摄像头测试。
 - `tests/device/` 包含 S3 和 P4 板可选的独立基准测试。
 - `XPowersLib/src/`：固定版本的第三方 PMU 库快照。
 
@@ -26,7 +26,7 @@
 set(EXTRA_COMPONENT_DIRS layers/bsp)
 ```
 
-`idf_component.yml` 为 ESP32-S3 板解析 `esp_io_expander` 和 `esp_lcd_sh8601`，为 ESP32-P4 板解析 `esp_lcd_st7796`；ESP-Mosaico manifest 需要 `esp_lcd_co5300`、`esp_lcd_touch_cst9220`、`bmi270_sensor`、`bmm150`、`spi_nand_flash` 和 `esp_tinyusb`。`esp_lcd_touch_ft5x06`（S3/P4）和 `esp_codec_dev` 共用。调用工程还须提供本地 `mt_log` 组件。S3 板启用 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER`，供 SDSPI 将 EXIO7 映射为虚拟 CS GPIO。一次只配置并构建一个 target：
+`idf_component.yml` 为 ESP32-S3 板解析 `esp_io_expander` 和 `esp_lcd_sh8601`，为 ESP32-P4 板解析 `esp_lcd_st7796`；ESP-Mosaico manifest 需要 `esp_lcd_co5300`、`esp_lcd_touch_cst9220`、`bmi270_sensor`、`bmm150`、`spi_nand_flash`、`esp_cam_sensor`、`esp_sccb_intf` 和 `esp_tinyusb`。`esp_lcd_touch_ft5x06`（S3/P4）和 `esp_codec_dev` 共用。调用工程还须提供本地 `mt_log` 组件。S3 板启用 `IO_EXPANDER_ENABLE_GPIO_API_WRAPPER`，供 SDSPI 将 EXIO7 映射为虚拟 CS GPIO。一次只配置并构建一个 target：
 
 ```sh
 idf.py set-target esp32s3   # 或 esp32p4 / esp32s31
@@ -131,7 +131,12 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 | 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 在诊断结束后休眠。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| 左侧 H2 摄像头 | D0–D7 对应 GPIO16/15/33/4/14/12/18/13，VSYNC55、DE19、PCLK17。RESET53 低有效，PWDN48 高有效，补光灯 GPIO34 开漏低有效。 | `bsp_hal_get_camera()` |
 | USB CDC | TinyUSB 缓存最多 16 KiB 启动日志，通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
+
+两版主板都支持两种[摄像头模块](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html)。V1.0 共用 I2C0，V1.2 为扩展槽单独建立 I2C1，均使用 SDA0/SCL1。BSP 在占用摄像头引脚前读取地址 `0x50` 的 EEPROM，检查模块类型 `0x07` 和三段 CRC。驱动再读取芯片 ID，识别 `0x3c` 的 OV3640（摄像头板 V1.2，24 MHz）或 `0x68` 的 SC101IOT（摄像头板 V1.4，20 MHz）。模块自带晶振。D2 和补光灯复用 USB Serial/JTAG 引脚，应用 CDC 使用独立的 USB HS OTG 端口。
+
+`start()` 唤醒传感器，选择 640 x 480 UYVY，OV3640 为 30 fps，SC101IOT 为 15 fps，后者将 PCLK 延时设为零。IDF 6.1 DVP 控制器以 VSYNC 结束帧，额外预留一行容纳 DMA 尾部数据，交给调用方的帧仅含 480 行有效像素。两个缓冲区和控制器的备用缓冲区使 DMA 避开已借出的帧。驱动丢弃启动初期的帧，并检查裁剪区右侧的标记以识别未传完的帧。`stop()` 熄灭补光灯、复位传感器，等借出的帧归还后再删除控制器。停止超时时会保留缓冲区，待归还后重试。
 
 BQ27220 驱动逐项检查标准命令的返回结果。通信失败时上报无效样本，未检测到电池时电量为 −1。
 驱动保留出厂电池参数。USB 主机枚举成功表示已接入 VBUS。仅靠电量计无法区分充满后仍接充电器与电池处于空闲状态。
@@ -205,7 +210,9 @@ diskio 驱动、blockdev 句柄、SPI 设备和 SPI2 总线。
 
 可选摄像头（`bsp_hal_get_camera()`、`BSP_CAPABILITY_CAMERA`）只在 `bsp_init()` 期间探测，
 仅在调用 `start()` 后开流。使用前须确认能力位、非空操作表和 `is_available()`，所有消费者停机后再调用
-`bsp_deinit()`；摄像头 API 从不创建或删除共享 I2C0 总线。`start()` 映射 3 个 MMAP buffer 并启动
+`bsp_deinit()`；摄像头 API 从不创建或删除共享 I2C0 总线。
+
+在 P4 上，`start()` 映射 3 个 MMAP buffer 并启动
 1280 x 960 RGB565 流（REQBUFS `ENOMEM` 返回 `ESP_ERR_NO_MEM`，其他失败返回 `ESP_FAIL`，G_FMT 几何或格式不符返回
 `ESP_ERR_INVALID_RESPONSE`）。`acquire_frame()` 借出由 BSP 拥有的帧视图：同一时刻最多一帧未归还
 （重复借用、未开流或停止中返回 `ESP_ERR_INVALID_STATE`），`timeout_ms = 0` 只轮询一次（超时返回
@@ -248,7 +255,7 @@ adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该
 
 Mosaico 测试覆盖两版引脚、未知版本、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
 ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序
-及 NAND 卷头校验。
+及 NAND 卷头校验。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
 
 独立的 ESP-IDF Linux 测试将正式媒体代码接入 128 MiB 模拟 NAND、Dhara、FatFs 和 VFS。
 在装有 libbsd 开发头文件和库的 Linux IDF 环境中，从项目根目录执行以下命令。
@@ -266,6 +273,7 @@ build/mosaico_nand_test.elf
 
 两版 Mosaico 的硬件核验包括冷启动、局部刷新、边缘触摸、AI 唤醒、录放、电量、IMU 轴向、
 双磁力计、马达脉冲、NAND 重新挂载与 CDC 重新枚举。V1.0 另测状态灯脉冲。
+两款摄像头板分别核验冷启动识别、画面方向与色彩、补光时序、镜像、PNG 回看、反复开关相机及预览中通过 USB 重启。拔下模块后再测空槽启动。
 
 微雪板卡的显示需检查 GPIO13 TE 脉冲、全屏/局部刷新和重复熄屏/唤醒；IMU 需检查静止值、轴向、ODR 与 INT1；音频需检查录放、采样格式、音量/静音和 PA；SD 需检查插卡、读写、卸载和失败重试；RTC/PMU/低功耗需检查 alarm/IRQ 清除、电池/VBUS 遥测、充电参数及 GPIO0 低电平唤醒。摄像头硬件验证需在接与不接 OV5647 两种情况下启动，确认缺传感器时不阻塞 BSP 初始化且能力位缺省，核对 1280 x 960 RGB565 图像几何/颜色与帧归还，并在共享 I2C 与 SDMMC 工作时重复开流/停流及反初始化。
 
