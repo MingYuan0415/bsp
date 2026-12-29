@@ -133,7 +133,7 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。 | `bsp_hal_get_imu()` |
-| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 在诊断结束后休眠。唤醒后分别等待各自的首个数据就绪信号。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
 | 左侧 H2 摄像头 | D0–D7 对应 GPIO16/15/33/4/14/12/18/13，VSYNC55、DE19、PCLK17。RESET53 低有效，PWDN48 高有效，补光灯 GPIO34 开漏低有效。 | `bsp_hal_get_camera()` |

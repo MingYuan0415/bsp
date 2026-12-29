@@ -24,7 +24,6 @@ typedef struct board_magnetometer
     struct bmm150_dev device;
     bool available;
     bool running;
-    bool ready;
 } board_magnetometer_t;
 
 static board_magnetometer_t s_magnets[2];
@@ -265,11 +264,18 @@ static void _magnetometer_init(board_magnetometer_t *mag, i2c_master_bus_handle_
                      bmm150_init(dev) == BMM150_OK &&
                      bmm150_set_op_mode(&settings, dev) == BMM150_OK &&
                      bmm150_set_presetmode(&settings, dev) == BMM150_OK;
+    if (mag->available)
+    {
+        /* Keep regular repetitions, but give a 100 ms poll two conversion
+         * periods. The regular preset itself sets a nominal 10 Hz rate. */
+        settings.data_rate = BMM150_DATA_RATE_20HZ;
+        mag->available = bmm150_set_sensor_settings(BMM150_SEL_DATA_RATE, &settings, dev) ==
+                         BMM150_OK;
+    }
 }
 
 static esp_err_t _magnetometer_sleep(board_magnetometer_t *mag)
 {
-    mag->ready = false;
     if (mag->running)
     {
         /* Page exit and power suspension each send a single stop request.
@@ -314,17 +320,13 @@ static void _power_diagnostics(bool active, bool motor, bool led,
             mag->running = bmm150_set_op_mode(&settings, &mag->device) == BMM150_OK;
             continue;
         }
-        if (!mag->ready)
+        /* The interrupt pin is shared. Check each device on every poll so
+         * a stopped converter cannot keep publishing an old bearing. */
+        uint8_t status = 0;
+        if (bmm150_get_regs(BMM150_REG_DATA_READY_STATUS, &status, 1, &mag->device) != BMM150_OK ||
+                !(status & BMM150_DRDY_STATUS_MSK))
         {
-            /* Each sensor takes its own first measurement after wake. Never
-             * wait on the shared interrupt or block the other device. */
-            uint8_t status = 0;
-            if (bmm150_get_regs(BMM150_REG_DATA_READY_STATUS, &status, 1, &mag->device) != BMM150_OK ||
-                    !(status & BMM150_DRDY_STATUS_MSK))
-            {
-                continue;
-            }
-            mag->ready = true;
+            continue;
         }
         struct bmm150_mag_data data;
         if (bmm150_read_mag_data(&data, &mag->device) == BMM150_OK &&

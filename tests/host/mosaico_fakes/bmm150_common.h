@@ -5,6 +5,8 @@
 #define BMM150_POWERMODE_SLEEP 3
 #define BMM150_POWERMODE_NORMAL 0
 #define BMM150_PRESETMODE_REGULAR 2
+#define BMM150_SEL_DATA_RATE 1
+#define BMM150_DATA_RATE_20HZ 5
 #define BMM150_REG_DATA_READY_STATUS 0x48
 #define BMM150_DRDY_STATUS_MSK 0x01
 
@@ -15,7 +17,7 @@ struct bmm150_dev
 
 struct bmm150_settings
 {
-    uint8_t pwr_mode, preset_mode;
+    uint8_t pwr_mode, preset_mode, data_rate;
 };
 
 struct bmm150_mag_data
@@ -29,5 +31,7 @@ esp_err_t bmm150_interface_deinit_device(struct bmm150_dev *dev);
 int8_t bmm150_init(struct bmm150_dev *dev);
 int8_t bmm150_set_op_mode(const struct bmm150_settings *settings, struct bmm150_dev *dev);
 int8_t bmm150_set_presetmode(struct bmm150_settings *settings, struct bmm150_dev *dev);
+int8_t bmm150_set_sensor_settings(uint16_t desired_settings, const struct bmm150_settings *settings,
+                                  struct bmm150_dev *dev);
 int8_t bmm150_read_mag_data(struct bmm150_mag_data *data, struct bmm150_dev *dev);
 int8_t bmm150_get_regs(uint8_t reg_addr, uint8_t *reg_data, uint32_t len, struct bmm150_dev *dev);

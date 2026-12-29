@@ -5,6 +5,7 @@
 typedef struct
 {
     bool attached, normal, preset, error, ready, fail_sleep;
+    uint8_t data_rate;
     struct bmm150_mag_data sample;
 } bmm150_fake_t;
 
@@ -28,6 +29,7 @@ esp_err_t bmm150_interface_init_from_master_bus(struct bmm150_dev *dev, i2c_mast
     s_bmm150[index].attached = true;
     s_bmm150[index].ready = true;
     s_bmm150[index].normal = s_bmm150[index].preset = false;
+    s_bmm150[index].data_rate = 0;
     dev->intf_ptr = &s_bmm150[index];
     return ESP_OK;
 }
@@ -48,6 +50,7 @@ int8_t bmm150_init(struct bmm150_dev *dev)
 {
     bmm150_fake_t *slot = _bmm150_slot(dev);
     slot->normal = slot->preset = false;
+    slot->data_rate = 0;
     return BMM150_OK;
 }
 
@@ -60,6 +63,7 @@ int8_t bmm150_set_op_mode(const struct bmm150_settings *settings, struct bmm150_
     if (settings->pwr_mode == BMM150_POWERMODE_NORMAL)
     {
         assert(slot->preset || settings->preset_mode == BMM150_PRESETMODE_REGULAR);
+        assert(slot->data_rate == BMM150_DATA_RATE_20HZ);
     }
     if (settings->pwr_mode == BMM150_POWERMODE_SLEEP && slot->fail_sleep)
     {
@@ -76,6 +80,17 @@ int8_t bmm150_set_presetmode(struct bmm150_settings *settings, struct bmm150_dev
     bmm150_fake_t *slot = _bmm150_slot(dev);
     assert(settings->preset_mode == BMM150_PRESETMODE_REGULAR);
     slot->preset = true;
+    return BMM150_OK;
+}
+
+int8_t bmm150_set_sensor_settings(uint16_t desired_settings, const struct bmm150_settings *settings,
+                                  struct bmm150_dev *dev)
+{
+    assert(settings != NULL);
+    bmm150_fake_t *slot = _bmm150_slot(dev);
+    assert(desired_settings == BMM150_SEL_DATA_RATE && slot->preset && !slot->normal);
+    assert(settings->data_rate == BMM150_DATA_RATE_20HZ);
+    slot->data_rate = settings->data_rate;
     return BMM150_OK;
 }
 
