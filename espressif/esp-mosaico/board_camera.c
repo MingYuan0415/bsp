@@ -20,6 +20,7 @@
 #define CAMERA_RESET GPIO_NUM_53
 #define CAMERA_PWDN GPIO_NUM_48
 #define CAMERA_LIGHT GPIO_NUM_34
+#define OV3640_FPS 30
 #define SC101IOT_PAGE_SELECT 0xf0U
 #define SC101IOT_WINDOW_PAGE 0x01U
 #define SC101IOT_WINDOW_START 0x70U
@@ -246,7 +247,7 @@ static esp_err_t _camera_detect(uint16_t address)
             return ESP_OK;
         }
         if (format->width == BOARD_CAMERA_WIDTH && format->height == BOARD_CAMERA_HEIGHT &&
-                format->fps == (s_camera.sc101iot ? 15 : 30))
+                format->fps == (s_camera.sc101iot ? 15 : OV3640_FPS))
         {
             s_camera.format = format;
         }
@@ -413,6 +414,7 @@ esp_err_t board_camera_init(const board_revision_t *revision, i2c_master_bus_han
         .acquire_frame = board_camera_dvp_acquire,
         .release_frame = board_camera_dvp_release,
         .set_light = _camera_light,
+        .max_fps = OV3640_FPS,
     };
     if (revision == NULL || bus == NULL || capabilities == NULL)
     {

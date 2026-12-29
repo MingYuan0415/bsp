@@ -416,6 +416,7 @@ static void _test_fault(uint16_t version, int fault)
 
 int main(void)
 {
+    assert(strcmp(bsp_hal_get_camera_left_connector(), "H2") == 0);
     for (int fault = FAULT_LEDC_STOP; fault <= FAULT_TIMER_DEINIT; ++fault)
     {
         _test_fault(0x0100, fault);

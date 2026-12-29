@@ -133,11 +133,14 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。 | `bsp_hal_get_imu()` |
-| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
 | 左侧 H2 摄像头 | D0–D7 对应 GPIO16/15/33/4/14/12/18/13，VSYNC55、DE19、PCLK17。RESET53 低有效，PWDN48 高有效，补光灯 GPIO34 开漏低有效。 | `bsp_hal_get_camera()` |
 | USB CDC | TinyUSB 的 16 KiB 日志缓冲区为启动结果预留 384 字节。控制线变化后延迟 100 ms 发送，给主机打开串口后清空接收队列留出时间。通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
+
+`bsp_hal_get_camera_left_connector()` 在 Mosaico 上返回 `H2`，空槽时也可读取。
+没有该插槽的板型返回 `NULL`。已注册的摄像头操作表通过 `max_fps` 提供最高采集帧率。
 
 两版主板都支持两种[摄像头模块](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html)。V1.0 共用 I2C0，V1.2 为扩展槽单独建立 I2C1，均使用 SDA0/SCL1。BSP 在占用摄像头引脚前读取地址 `0x50` 的 EEPROM，检查模块类型 `0x07` 和三段 CRC。驱动再读取芯片 ID，识别 `0x3c` 的 OV3640（摄像头板 V1.2，24 MHz）或 `0x68` 的 SC101IOT（摄像头板 V1.4，20 MHz）。模块自带晶振。D2 和补光灯复用 USB Serial/JTAG 引脚，应用 CDC 使用独立的 USB HS OTG 端口。
 

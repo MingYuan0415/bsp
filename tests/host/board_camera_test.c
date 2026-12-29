@@ -427,9 +427,11 @@ static void test_camera_hal_registration(void)
     _cam_reset_idle();
     assert(bsp_init() == ESP_OK);
     assert((bsp_get_capabilities() & BSP_CAPABILITY_CAMERA) != 0U);
+    assert(bsp_hal_get_camera_left_connector() == NULL);
     const bsp_camera_ops_t *registered = bsp_hal_get_camera();
     const bsp_camera_ops_t *expected = board_camera_get_ops();
-    assert(registered != NULL && registered->start == expected->start &&
+    assert(registered != NULL && registered->max_fps == 45U &&
+           registered->start == expected->start &&
            registered->stop == expected->stop &&
            registered->acquire_frame == expected->acquire_frame &&
            registered->release_frame == expected->release_frame);

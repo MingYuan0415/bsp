@@ -197,11 +197,15 @@ releases media, audio, sensors, input and display before deleting the bus.
 | AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
 | Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
 | BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. | `bsp_hal_get_imu()` |
-| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. They run at 20 Hz with regular repetitions. Each poll checks both data-ready flags independently. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
+| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. They run at 20 Hz with regular repetitions. Each poll checks both data-ready flags independently. Valid vectors are finite, nonzero and within ±1300 µT on X/Y and ±2500 µT on Z. Individual axes may be zero. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
 | ES8311 | `0x19`, I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40, PA GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO at 20 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24 | `bsp_hal_get_media()` |
 | Left H2 camera | D0–D7 on GPIO16/15/33/4/14/12/18/13, VSYNC55, DE19, PCLK17. RESET53 is active low, PWDN48 active high, flash GPIO34 open drain active low. | `bsp_hal_get_camera()` |
 | USB CDC | The 16 KiB TinyUSB log buffer reserves 384 bytes for the runtime startup result. Output waits 100 ms after a control line change to allow the host to flush its input queue on open. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
+
+`bsp_hal_get_camera_left_connector()` returns `H2` on Mosaico even when the
+slot is empty. Boards without that connector return `NULL`. The registered
+camera operations report the maximum capture rate in `max_fps`.
 
 Both CoreBoard revisions accept either [camera PCB](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html).
 V1.0 shares I2C0. V1.2 opens I2C1 for the slot. Both use SDA0/SCL1.

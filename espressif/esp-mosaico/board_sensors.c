@@ -330,7 +330,8 @@ static void _power_diagnostics(bool active, bool motor, bool led,
         }
         struct bmm150_mag_data data;
         if (bmm150_read_mag_data(&data, &mag->device) == BMM150_OK &&
-                isfinite(data.x) && isfinite(data.y) && isfinite(data.z) &&
+                fabsf(data.x) <= 1300.0f && fabsf(data.y) <= 1300.0f &&
+                fabsf(data.z) <= 2500.0f &&
                 (data.x != 0.0f || data.y != 0.0f || data.z != 0.0f))
         {
             field_ut[i][0] = data.x;

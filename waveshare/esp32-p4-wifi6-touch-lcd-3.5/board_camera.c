@@ -535,6 +535,7 @@ static const bsp_camera_ops_t s_camera_ops =
     .stop = _camera_stop,
     .acquire_frame = _camera_acquire_frame,
     .release_frame = _camera_release_frame,
+    .max_fps = BOARD_CAMERA_FPS,
 };
 
 const bsp_camera_ops_t *board_camera_get_ops(void)

@@ -409,6 +409,7 @@ esp_err_t board_camera_dvp_release(bsp_camera_frame_t *frame)
 esp_err_t bsp_hal_register_camera(const bsp_camera_ops_t *ops)
 {
     assert(ops->is_available() && ops->start && ops->stop && ops->set_light);
+    assert(ops->max_fps == 30U);
     assert(ops->acquire_frame == board_camera_dvp_acquire && ops->release_frame == board_camera_dvp_release);
     assert(s.configured == 3 && s.levels[48] && !s.levels[53] && s.levels[34] && !s.streaming);
     s.ops = ops;

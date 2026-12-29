@@ -639,6 +639,15 @@ exit:
     return result;
 }
 
+const char *bsp_hal_get_camera_left_connector(void)
+{
+#ifdef BOARD_CAMERA_LEFT_CONNECTOR
+    return BOARD_CAMERA_LEFT_CONNECTOR;
+#else
+    return NULL;
+#endif
+}
+
 const bsp_camera_ops_t *bsp_hal_get_camera(void)
 {
     taskENTER_CRITICAL(&s_registry_lock);

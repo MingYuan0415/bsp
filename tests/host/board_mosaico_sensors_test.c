@@ -217,6 +217,26 @@ static void _test_diagnostics(void)
     s_power.diagnostics(true, false, false, fields, valid);
     assert(valid[0] && valid[1]);
 
+    mosaico_magnet_sample(0, 1300, -1300, 2500, false);
+    mosaico_magnet_sample(1, -1300, 1300, -2500, false);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(valid[0] && valid[1]);
+    assert(fields[0][0] == 1300 && fields[0][1] == -1300 && fields[0][2] == 2500);
+    assert(fields[1][0] == -1300 && fields[1][1] == 1300 && fields[1][2] == -2500);
+
+    mosaico_magnet_sample(0, 1301, 0, 0, false);
+    mosaico_magnet_sample(1, 0, -1300, -2500, false);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(!valid[0] && valid[1]);
+    mosaico_magnet_sample(0, 1300, 0, 2500, false);
+    mosaico_magnet_sample(1, 0, -1301, 0, false);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(valid[0] && !valid[1]);
+    mosaico_magnet_sample(0, 0, 0, 2501, false);
+    mosaico_magnet_sample(1, 0, 0, -2501, false);
+    s_power.diagnostics(true, false, false, fields, valid);
+    assert(!valid[0] && !valid[1]);
+
     mosaico_magnet_fail_sleep(0);
     s_power.diagnostics(false, true, true, fields, valid);
     mosaico_magnet_assert_running(0);

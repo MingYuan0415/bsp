@@ -382,6 +382,7 @@ typedef struct bsp_camera_ops
     esp_err_t (*release_frame)(bsp_camera_frame_t *frame);
     /** @brief Optional continuous fill light. stop() always extinguishes it. */
     esp_err_t (*set_light)(bool enabled);
+    uint32_t max_fps; /**< Highest capture rate of the supported sensor modes, or zero if unknown. */
 } bsp_camera_ops_t;
 
 /** @brief Board input registration and sleep-handshake operations. */
@@ -629,6 +630,12 @@ const bsp_sd_ops_t *bsp_hal_get_sd(void);
  *          after deinitialization begins.
  */
 const bsp_camera_ops_t *bsp_hal_get_camera(void);
+
+/**
+ * @brief Identify a removable camera's left expansion connector even when probing failed.
+ * @return Static connector label, or NULL for boards without this socket.
+ */
+const char *bsp_hal_get_camera_left_connector(void);
 
 /**
  * @brief Return committed input operations.
