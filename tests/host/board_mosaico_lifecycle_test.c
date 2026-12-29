@@ -11,11 +11,13 @@
 #include "esp_efuse.h"
 #include "esp_efuse_table.h"
 #include "freertos/task.h"
+#include "hal/cache_ll.h"
 #include "mosaico_display.h"
 
 static struct
 {
     uint16_t version;
+    bool cache_configured;
     unsigned writes[64];
     unsigned levels[64];
     int modes[64];
@@ -72,6 +74,15 @@ esp_err_t esp_efuse_read_field_blob(int field, void *value, size_t bits)
     assert(field == ESP_EFUSE_USER_DATA && bits == 16);
     memcpy(value, &s_state.version, sizeof(s_state.version));
     return ESP_OK;
+}
+
+void cache_ll_preload_set_strategy(uint32_t level, cache_type_t type,
+                                   uint32_t id, cache_ll_preload_strategy_t strategy)
+{
+    assert(level == CACHE_LL_LEVEL_EXT_MEM && type == CACHE_TYPE_DATA);
+    assert(id == CACHE_LL_ID_ALL && strategy == CACHE_LL_PRELOAD_AFTER_FETCH);
+    assert(!s_state.native);
+    s_state.cache_configured = true;
 }
 
 void vTaskDelay(TickType_t ticks)
@@ -198,6 +209,7 @@ esp_err_t ledc_timer_pause(int mode, int timer)
 
 esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *config, i2c_master_bus_handle_t *bus)
 {
+    assert(s_state.cache_configured);
     assert(!s_state.native && !s_state.timer && !s_state.channel);
     assert(!s_state.held[60] && s_state.levels[60] == 0 && s_state.updates == 50);
     assert(config->i2c_port == I2C_NUM_0 && config->flags.enable_internal_pullup);
@@ -335,6 +347,7 @@ static void _test_init(uint16_t version, test_scenario_t scenario, esp_err_t exp
     bool v10 = version == 0x0100;
     mosaico_display_expect(&s_state.native, v10 ? 44 : 42, v10 ? 42 : 44, fail_touch);
     assert(bsp_init() == expected);
+    assert(s_state.cache_configured == (expected != ESP_ERR_NOT_SUPPORTED));
     if (expected == ESP_OK)
     {
         assert(bsp_is_initialized() && s_state.media);

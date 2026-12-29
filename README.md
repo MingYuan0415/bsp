@@ -106,14 +106,15 @@ backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer requ
 20-line HAL DMA bound, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
 vendor reference clock and must be verified on hardware before enabling PSRAM
 Direct DMA. The [Mosaico display profile](espressif/esp-mosaico/board_display_profile.h)
-fixes 480 x 480 RGB565, 40 MHz QSPI, 4 data lines, a 15-line transfer request,
-a 30-line physical DMA limit, queue depth 2 and a 4-pixel horizontal flush
-alignment, with PSRAM Direct DMA and TE disabled.
+fixes 480 x 480 RGB565, 40 MHz QSPI, 4 data lines, a 30-line transfer request
+and DMA limit, queue depth 5 and 4-pixel horizontal flush alignment. PSRAM
+direct DMA is enabled and TE is disabled.
 
 Line counts describe the requested SPI transfer size and the HAL contract.
 IDF 6.1 rounds the bus transaction limit to DMA descriptor boundaries. Read
 `spi_bus_get_max_transaction_len()` for the actual limit when budgeting
-internal bounce buffers. A P4 request of 12,800 B gives 16,368 B.
+internal bounce buffers. A P4 request of 12,800 B gives 16,368 B, and a Mosaico
+request of 28,800 B gives 32,736 B.
 
 ## ESP32-P4 board
 
@@ -174,6 +175,12 @@ Any other revision returns `ESP_ERR_NOT_SUPPORTED` before GPIO setup. The
 official V1.0 and V1.2 guides are registered in
 `espressif/esp-mosaico/docs/documents.yaml`.
 
+For both revisions, [board initialization](espressif/esp-mosaico/board_init.c)
+sets the shared L1 data cache to round-robin arbitration with
+`CACHE_LL_PRELOAD_AFTER_FETCH`. Releasing the bus after each request lets
+both cores access PSRAM during sustained display traffic. This policy
+persists across display sleep and leaves the CPU bus timeout enabled.
+
 | Revision | LCD CLK/RST | I2C SDA/SCL | Codec power | Status LED |
 | --- | --- | --- | --- | --- |
 | `0x0100` (V1.0) | GPIO44/42 | GPIO0/1 | GPIO56 | GPIO3 |
@@ -204,9 +211,15 @@ Before claiming camera pins the BSP checks the EEPROM at `0x50`, type
 20 MHz). The oscillator is on the module. D2 and flash share the USB
 Serial/JTAG pads. Application CDC uses the independent USB HS OTG port.
 
-`start()` wakes the sensor and selects 640 x 480 UYVY at 30 fps on OV3640
-or 15 fps on SC101IOT. The latter uses zero PCLK delay. The IDF 6.1 DVP
-controller uses VSYNC for EOF and reserves one additional row for the DMA
+`start()` configures both sensors for 640 x 480 UYVY. OV3640 runs at 30 fps.
+SC101IOT uses the 1280 x 720 timing at 25 fps and crops to a centered VGA
+window on the sensor. If the driver omits that mode, the BSP selects VGA
+at 15 fps. The BSP reads back the crop registers on page 1 after programming
+the window. In both SC101IOT modes it clears the two low bits of register
+`0x40` on page `0x36` for zero PCLK delay and verifies the result. A register
+error or mismatch stops startup before DVP begins.
+
+The IDF 6.1 DVP controller uses VSYNC for EOF and reserves one extra row for the DMA
 tail. The public frame contains only the active 480 rows. Two buffers and
 the controller's backup keep DMA off the single borrowed frame. The driver
 discards startup frames and checks a sentinel in the unused right margin
@@ -215,7 +228,11 @@ and drains the borrow before deleting the controller. A stop timeout keeps
 the buffers available for release and retry.
 
 The BQ27220 reader checks each standard command before publishing a sample.
-A failed transfer invalidates the sample. An absent battery reports −1 percent.
+When current is positive and BatteryStatus reports neither discharge nor
+full charge, the reader confirms charge mode with GaugingStatus (0x0056).
+Its DSG bit distinguishes relaxation from charging. A failed transfer or
+invalid command echo, length or checksum invalidates the sample. An absent
+battery reports −1 percent.
 The reader preserves the factory profile. An enumerated USB host provides
 evidence of VBUS. The gauge alone cannot distinguish a fully charged cell
 on a wall charger from an idle cell.
@@ -403,12 +420,13 @@ exercise the display adapter of a
 consuming component; that adapter's suite is responsible for the TE-off partial
 path and the transport descriptor mapping it consumes.
 
-The Mosaico fixtures cover both pin maps, unknown revisions, rail and touch
+The Mosaico fixtures cover both pin maps, unknown revisions, cache policy, rail and touch
 failures, panel visibility and brightness, AI wiring, ES8311 parameters and
 lifecycle, BMI270 and both BMM150 readouts and failures, BQ27220 transfer
-errors, CDC sequences, log retention and NAND header and NVS marker handling. Camera tests exercise
-EEPROM validation, both SCCB drivers, GPIO ownership, short DVP frames,
-borrowed-frame isolation, failed starts and teardown retries.
+errors, CDC sequences, log retention and NAND header and NVS marker handling.
+Camera tests exercise EEPROM validation, both SCCB drivers, GPIO ownership,
+SC101IOT format preference, recovery from register and readback errors,
+short DVP frames, borrowed-frame isolation, failed starts and teardown retries.
 
 A separate ESP-IDF Linux test runs the production media code over a
 128 MiB emulated NAND with Dhara, FatFs and VFS. In a Linux IDF shell with

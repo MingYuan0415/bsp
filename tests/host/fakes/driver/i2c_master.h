@@ -33,6 +33,7 @@ esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address, int ti
 esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_device_config_t *config,
                                     i2c_master_dev_handle_t *out);
 esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t device);
+esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *out, size_t out_size, int timeout_ms);
 esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
                                       const uint8_t *out, size_t out_size,
                                       uint8_t *in, size_t in_size, int timeout_ms);

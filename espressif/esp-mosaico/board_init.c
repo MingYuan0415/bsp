@@ -13,6 +13,7 @@
 #include "esp_efuse_table.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/cache_ll.h"
 
 #define BOARD_RAIL_GPIO GPIO_NUM_60
 
@@ -171,6 +172,12 @@ esp_err_t board_init(void)
         LOG_E("unknown hardware revision 0x%04x, GPIO setup skipped", version);
         return ESP_ERR_NOT_SUPPORTED;
     }
+    /* S31 shares L1 D-cache between the cores. Under sustained display traffic
+     * the IDF 6.1 random arbiter can starve CPU0 until its DBUS times out.
+     * Use round-robin arbitration and release the bus after each request.
+     * This is a board-wide policy, independent of display sleep and teardown. */
+    cache_ll_preload_set_strategy(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_DATA,
+                                  CACHE_LL_ID_ALL, CACHE_LL_PRELOAD_AFTER_FETCH);
     LOG_I("CoreBoard v%u.%u I2C=%d/%d LCD CLK/RST=%d/%d",
           version >> 8, version & 255U, s_revision->i2c_sda, s_revision->i2c_scl,
           s_revision->lcd_clk, s_revision->lcd_rst);

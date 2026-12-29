@@ -1,4 +1,6 @@
 #include "board_gauge.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* TI SLUUBD4A, standard commands and BatteryStatus (sections 2.6-2.8, 2.21).
  * Read words directly so a failed transfer never becomes a valid zero. */
@@ -11,6 +13,11 @@
 #define BQ_BATTPRES (1U << 3)
 #define BQ_FC (1U << 9)
 #define BQ_TIMEOUT_MS 50
+
+#define BQ_MAC 0x3eU
+#define BQ_GAUGING_STATUS 0x0056U
+#define BQ_GAUGING_DSG (1U << 6)
+#define BQ_MAC_WAIT_MS 4U
 
 static i2c_master_dev_handle_t s_gauge;
 
@@ -60,6 +67,36 @@ static esp_err_t _gauge_word(uint8_t command, uint16_t *value)
     return result;
 }
 
+/* BatteryStatus.DSG clears in relaxation too. GaugingStatus.DSG stays
+ * set until the gauge enters charge mode (TI SLUUBD4A, sections 1.1.11 and
+ * 2.2.18). Only the read-only subcommand is sent, with no data payload. */
+static esp_err_t _gauge_charging(bool *charging)
+{
+    const uint8_t request[] = {BQ_MAC, (uint8_t)BQ_GAUGING_STATUS, BQ_GAUGING_STATUS >> 8};
+    esp_err_t result = i2c_master_transmit(s_gauge, request, sizeof(request), BQ_TIMEOUT_MS);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    vTaskDelay(pdMS_TO_TICKS(BQ_MAC_WAIT_MS) + 1);
+
+    /* 0x3e..0x61 holds the command echo, 32 data bytes, checksum and length.
+     * A word reply includes only two data bytes in the checksum. */
+    uint8_t reply[36];
+    result = i2c_master_transmit_receive(s_gauge, request, 1, reply, sizeof(reply), BQ_TIMEOUT_MS);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    const uint8_t sum = reply[0] + reply[1] + reply[2] + reply[3] + reply[34];
+    if (reply[0] != request[1] || reply[1] != request[2] || reply[35] != 6U || sum != UINT8_MAX)
+    {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    *charging = !(reply[2] & BQ_GAUGING_DSG);
+    return ESP_OK;
+}
+
 esp_err_t board_gauge_read(bsp_power_info_t *info)
 {
     if (info == NULL)
@@ -99,9 +136,18 @@ esp_err_t board_gauge_read(bsp_power_info_t *info)
     {
         return ESP_ERR_INVALID_RESPONSE;
     }
+    bool charging = false;
+    if (!(status & (BQ_DSG | BQ_FC)) && (int16_t)current > 0)
+    {
+        result = _gauge_charging(&charging);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+    }
     info->battery_voltage_mv = mv;
     info->battery_percent = (int8_t)soc;
-    info->is_charging = !(status & (BQ_DSG | BQ_FC)) && (int16_t)current > 0;
+    info->is_charging = charging;
     info->is_discharging = (status & BQ_DSG) && (int16_t)current < 0;
     return ESP_OK;
 }

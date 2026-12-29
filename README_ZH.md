@@ -57,12 +57,12 @@ DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验�
 320 x 480 RGB565、80 MHz 4-wire SPI、20 行传输请求和 HAL DMA 上限、queue depth 2，并关闭
 PSRAM Direct DMA 和 TE；80 MHz 为厂商参考时钟，须在真机验证后再启用 PSRAM 直 DMA。
 [Mosaico 显示配置](espressif/esp-mosaico/board_display_profile.h)固定为
-480 x 480 RGB565、40 MHz QSPI、4 data lines、15 行传输请求、30 行物理 DMA 上限、
-queue depth 2 和 4 像素水平刷写对齐，并关闭 PSRAM Direct DMA 和 TE。
+480 x 480 RGB565、40 MHz 四线 QSPI，传输请求和 DMA 行数上限均为 30 行，
+队列深度为 5，水平刷写按 4 像素对齐。启用 PSRAM 直连 DMA，关闭 TE。
 
 行数描述 SPI 传输请求和 HAL 约定。IDF 6.1 按 DMA 描述符边界向上取整。
 估算内部中转缓冲区时可通过 `spi_bus_get_max_transaction_len()` 获取总线实际事务上限。
-P4 请求 12,800 B 时，实际事务上限为 16,368 B。
+P4 请求 12,800 B 时，实际事务上限为 16,368 B。Mosaico 请求 28,800 B 时为 32,736 B。
 
 ## ESP32-P4 板型
 
@@ -113,6 +113,11 @@ ESP-Mosaico 后端从 16 位 `ESP_EFUSE_USER_DATA` 读取硬件版本：`0x0100`
 `0x0102`（V1.2）。其他版本在 GPIO 初始化前返回 `ESP_ERR_NOT_SUPPORTED`。官方
 V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 
+两版主板都在[初始化](espressif/esp-mosaico/board_init.c)时通过
+`CACHE_LL_PRELOAD_AFTER_FETCH` 为共享 L1 数据缓存设置轮询仲裁。
+每次发出请求后即释放总线，让两个核心在持续刷屏时都能访问 PSRAM。
+该策略在息屏期间保持生效，CPU 总线超时保护仍然开启。
+
 | 版本 | LCD CLK/RST | I2C SDA/SCL | Codec 电源 | 状态 LED |
 | --- | --- | --- | --- | --- |
 | `0x0100`（V1.0） | GPIO44/42 | GPIO0/1 | GPIO56 | GPIO3 |
@@ -136,9 +141,17 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 
 两版主板都支持两种[摄像头模块](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_camera.html)。V1.0 共用 I2C0，V1.2 为扩展槽单独建立 I2C1，均使用 SDA0/SCL1。BSP 在占用摄像头引脚前读取地址 `0x50` 的 EEPROM，检查模块类型 `0x07` 和三段 CRC。驱动再读取芯片 ID，识别 `0x3c` 的 OV3640（摄像头板 V1.2，24 MHz）或 `0x68` 的 SC101IOT（摄像头板 V1.4，20 MHz）。模块自带晶振。D2 和补光灯复用 USB Serial/JTAG 引脚，应用 CDC 使用独立的 USB HS OTG 端口。
 
-`start()` 唤醒传感器，选择 640 x 480 UYVY，OV3640 为 30 fps，SC101IOT 为 15 fps，后者将 PCLK 延时设为零。IDF 6.1 DVP 控制器以 VSYNC 结束帧，额外预留一行容纳 DMA 尾部数据，交给调用方的帧仅含 480 行有效像素。两个缓冲区和控制器的备用缓冲区使 DMA 避开已借出的帧。驱动丢弃启动初期的帧，并检查裁剪区右侧的标记以识别未传完的帧。`stop()` 熄灭补光灯、复位传感器，等借出的帧归还后再删除控制器。停止超时时会保留缓冲区，待归还后重试。
+`start()` 将两款传感器的输出设为 640 x 480 UYVY。OV3640 为 30 fps。
+SC101IOT 优先使用 1280 x 720 的 25 fps 时序，在传感器内居中裁剪到 VGA。
+驱动未提供该模式时使用 15 fps 的 VGA 模式。BSP 设置裁剪窗口后会回读第 1 页的
+窗口寄存器。两种 SC101IOT 模式都会将第 `0x36` 页中寄存器 `0x40` 的低两位清零，
+把 PCLK 延时设为零后再回读确认。读写失败或回读不一致时会在启动 DVP 前退出。
 
-BQ27220 驱动逐项检查标准命令的返回结果。通信失败时上报无效样本，未检测到电池时电量为 −1。
+IDF 6.1 DVP 控制器以 VSYNC 结束帧，额外预留一行容纳 DMA 尾部数据，交给调用方的帧仅含 480 行有效像素。两个缓冲区和控制器的备用缓冲区使 DMA 避开已借出的帧。驱动丢弃启动初期的帧，并检查裁剪区右侧的标记以识别未传完的帧。`stop()` 熄灭补光灯、复位传感器，等借出的帧归还后再删除控制器。停止超时时会保留缓冲区，待归还后重试。
+
+BQ27220 驱动逐项检查标准命令的返回结果。当电流为正且 BatteryStatus 未标记放电或充满时，
+驱动读取 GaugingStatus（0x0056）的 DSG 位，区分静置和充电。通信失败或回包的命令回显、
+长度、校验和有误时上报无效样本，未检测到电池时电量为 −1。
 驱动保留出厂电池参数。USB 主机枚举成功表示已接入 VBUS。仅靠电量计无法区分充满后仍接充电器与电池处于空闲状态。
 
 两版主板的 R28、R29 均为 100 kΩ，NS4150B 的增益为 300 kΩ / 100 kΩ，即 9.54 dB。
@@ -254,9 +267,9 @@ STREAMOFF/pool 释放失败重试和 close/video/LDO 分步 deinit 重试与资�
 adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该 adapter 的
 套件负责。
 
-Mosaico 测试覆盖两版引脚、未知版本、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
+Mosaico 测试覆盖两版引脚、未知版本、缓存仲裁策略、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
 ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序和日志保留
-以及 NAND 卷头与 NVS 标记处理。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
+以及 NAND 卷头与 NVS 标记处理。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、SC101IOT 格式优先级、寄存器读写或回读校验失败后的重试、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
 
 独立的 ESP-IDF Linux 测试将正式媒体代码接入 128 MiB 模拟 NAND、Dhara、FatFs 和 VFS。
 在装有 libbsd 开发头文件和库的 Linux IDF 环境中，从项目根目录执行以下命令。

@@ -23,6 +23,22 @@ static struct
     bool wrong_id;
     bool wrong_format;
     bool fail_pclk;
+    bool fail_page;
+    bool fail_read;
+    bool wrong_readback;
+    bool hd;
+    bool vga;
+    bool reverse_formats;
+    bool bad_hd_xclk;
+    bool bad_hd_size;
+    bool fail_window;
+    bool fail_window_read;
+    bool ignore_window;
+    unsigned window_reads;
+    uint8_t window[6];
+    unsigned page;
+    unsigned reg40;
+    unsigned width;
     bool fail_bus_delete;
     bool fail_dvp;
     bool streaming;
@@ -40,6 +56,7 @@ static struct
 
 static esp_cam_sensor_device_t s_device = {.name = "sensor"};
 static esp_cam_sensor_format_t s_formats[2];
+static const uint8_t s_vga_window[] = {0x40, 0xc0, 0x31, 0x78, 0x58, 0x20};
 
 const char *esp_err_to_name(esp_err_t error)
 {
@@ -233,7 +250,7 @@ esp_err_t esp_cam_sensor_query_format(esp_cam_sensor_device_t *dev, esp_cam_sens
 {
     assert(dev == &s_device);
     const bool sc = s.address == SC101IOT_SCCB_ADDR;
-    s_formats[1] = (esp_cam_sensor_format_t)
+    const esp_cam_sensor_format_t vga =
     {
         .port = ESP_CAM_SENSOR_DVP,
         .format = ESP_CAM_SENSOR_PIXFORMAT_YUV422_UYVY,
@@ -242,15 +259,43 @@ esp_err_t esp_cam_sensor_query_format(esp_cam_sensor_device_t *dev, esp_cam_sens
         .height = 480,
         .fps = sc ? 15 : 30,
     };
-    formats->count = 2;
+    const esp_cam_sensor_format_t hd =
+    {
+        .port = ESP_CAM_SENSOR_DVP,
+        .format = ESP_CAM_SENSOR_PIXFORMAT_YUV422_UYVY,
+        .xclk = s.bad_hd_xclk ? 24000000 : 20000000,
+        .width = 1280,
+        .height = s.bad_hd_size ? 712 : 720,
+        .fps = 25,
+    };
+    unsigned n = 0;
+    if (sc && s.hd && s.reverse_formats)
+    {
+        s_formats[n++] = hd;
+    }
+    if (s.vga)
+    {
+        s_formats[n++] = vga;
+    }
+    if (sc && s.hd && !s.reverse_formats)
+    {
+        s_formats[n++] = hd;
+    }
+    formats->count = n;
     formats->format_array = s_formats;
     return ESP_OK;
 }
 
 esp_err_t esp_cam_sensor_set_format(esp_cam_sensor_device_t *dev, const esp_cam_sensor_format_t *format)
 {
-    assert(dev == &s_device && format == &s_formats[1]);
+    assert(dev == &s_device && (format == &s_formats[0] || format == &s_formats[1]));
     assert(!s.streaming && s.levels[53] && !s.levels[48] && s.levels[34]);
+    s.page = 0x31;
+    s.reg40 = 0xaf;
+    s.pclk_writes = 0;
+    s.width = format->width;
+    memset(s.window, 0, sizeof(s.window));
+    s.window_reads = 0;
     return ESP_OK;
 }
 
@@ -264,15 +309,60 @@ esp_err_t esp_cam_sensor_ioctl(esp_cam_sensor_device_t *dev, uint32_t cmd, void 
         return ESP_OK;
     }
     esp_cam_sensor_reg_val_t *reg = arg;
-    assert(reg->regaddr == 0x3640 && s.address == SC101IOT_SCCB_ADDR);
+    assert(s.address == SC101IOT_SCCB_ADDR && reg->regaddr <= 0xff);
+    if (cmd == ESP_CAM_SENSOR_IOC_S_REG && reg->regaddr == 0xf0)
+    {
+        assert(reg->value == 0x36 || reg->value == 1);
+        if (s.fail_page)
+        {
+            return ESP_FAIL;
+        }
+        s.page = reg->value;
+        return ESP_OK;
+    }
+    if (reg->regaddr >= 0x70 && reg->regaddr <= 0x75)
+    {
+        const unsigned index = reg->regaddr - 0x70;
+        assert(s.page == 1 && s.width == 1280 && !s.dvp);
+        if (cmd == ESP_CAM_SENSOR_IOC_G_REG)
+        {
+            if (s.fail_window_read)
+            {
+                return ESP_FAIL;
+            }
+            reg->value = s.window[index];
+            s.window_reads |= 1U << index;
+            return ESP_OK;
+        }
+        assert(cmd == ESP_CAM_SENSOR_IOC_S_REG && reg->value == s_vga_window[index]);
+        if (s.fail_window && index == 3)
+        {
+            return ESP_FAIL;
+        }
+        if (!s.ignore_window || index != 5)
+        {
+            s.window[index] = reg->value;
+        }
+        return ESP_OK;
+    }
+    assert(reg->regaddr == 0x40 && s.page == 0x36);
     if (cmd == ESP_CAM_SENSOR_IOC_G_REG)
     {
-        reg->value = 0xaf;
+        if (s.fail_read)
+        {
+            return ESP_FAIL;
+        }
+        reg->value = s.wrong_readback && s.reg40 == 0xac ? 0xad : s.reg40;
         return ESP_OK;
     }
     assert(cmd == ESP_CAM_SENSOR_IOC_S_REG && reg->value == 0xac);
+    if (s.fail_pclk)
+    {
+        return ESP_FAIL;
+    }
+    s.reg40 = reg->value;
     ++s.pclk_writes;
-    return s.fail_pclk ? ESP_FAIL : ESP_OK;
+    return ESP_OK;
 }
 
 esp_err_t esp_cam_sensor_del_dev(esp_cam_sensor_device_t *dev)
@@ -284,6 +374,14 @@ esp_err_t esp_cam_sensor_del_dev(esp_cam_sensor_device_t *dev)
 esp_err_t board_camera_dvp_start(void)
 {
     assert(!s.dvp && !s.streaming);
+    if (s.address == SC101IOT_SCCB_ADDR)
+    {
+        assert(s.pclk_writes == 1 && s.reg40 == 0xac);
+        if (s.width == 1280)
+        {
+            assert(s.window_reads == 0x3f && !memcmp(s.window, s_vga_window, sizeof(s_vga_window)));
+        }
+    }
     s.dvp = true;
     return s.fail_dvp ? ESP_ERR_NO_MEM : ESP_OK;
 }
@@ -324,6 +422,7 @@ static void _setup(bool separate, unsigned address)
     s.descriptor = true;
     s.address = address;
     s.pad = true;
+    s.vga = true;
     s.clock = separate;
     s.mask = 0x315U;
 }
@@ -352,9 +451,16 @@ static void _test_module(bool separate, unsigned address)
     assert(s.ops->set_light(true) == ESP_ERR_INVALID_STATE);
     if (address == SC101IOT_SCCB_ADDR)
     {
-        s.fail_pclk = true;
-        assert(s.ops->start() == ESP_FAIL && !s.dvp && s.levels[48]);
-        s.fail_pclk = false;
+        bool *faults[] = {&s.fail_page, &s.fail_read, &s.fail_pclk, &s.wrong_readback};
+        for (unsigned i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i)
+        {
+            *faults[i] = true;
+            const esp_err_t expected = s.wrong_readback ? ESP_ERR_INVALID_RESPONSE : ESP_FAIL;
+            assert(s.ops->start() == expected && !s.dvp && !s.streaming && s.levels[48]);
+            *faults[i] = false;
+            assert(s.ops->start() == ESP_OK && s.dvp && s.streaming);
+            assert(s.ops->stop() == ESP_OK && !s.dvp && s.levels[48]);
+        }
     }
     s.fail_dvp = true;
     assert(s.ops->start() == ESP_ERR_NO_MEM && !s.dvp && s.levels[48]);
@@ -364,7 +470,7 @@ static void _test_module(bool separate, unsigned address)
     assert(s.ops->set_light(true) == ESP_OK && !s.levels[34]);
     assert(s.ops->stop() == ESP_OK && !s.dvp && s.levels[34] && s.levels[48]);
     assert(s.ops->start() == ESP_OK && s.flash == 1);
-    assert(s.pclk_writes == (address == SC101IOT_SCCB_ADDR ? 4U : 0U));
+    assert(s.pclk_writes == (address == SC101IOT_SCCB_ADDR ? 1U : 0U));
     if (separate)
     {
         s.fail_bus_delete = true;
@@ -372,6 +478,53 @@ static void _test_module(bool separate, unsigned address)
         s.fail_bus_delete = false;
     }
     _close();
+}
+
+static void _test_sc_hd(bool separate)
+{
+    for (unsigned order = 0; order < 2; ++order)
+    {
+        _setup(separate, SC101IOT_SCCB_ADDR);
+        s.hd = true;
+        s.reverse_formats = order;
+        _init(true);
+        assert(s.ops->start() == ESP_OK && s.width == 1280);
+        assert(s.ops->stop() == ESP_OK);
+        _close();
+    }
+    for (unsigned bad = 0; bad < 2; ++bad)
+    {
+        _setup(separate, SC101IOT_SCCB_ADDR);
+        s.hd = true;
+        s.bad_hd_xclk = bad == 0;
+        s.bad_hd_size = bad == 1;
+        _init(true);
+        assert(s.ops->start() == ESP_OK && s.width == 640);
+        assert(s.ops->stop() == ESP_OK);
+        _close();
+    }
+    _setup(separate, SC101IOT_SCCB_ADDR);
+    s.hd = true;
+    s.vga = false;
+    _init(true);
+    assert(s.ops->start() == ESP_OK && s.width == 1280);
+    assert(s.ops->stop() == ESP_OK);
+    _close();
+
+    bool *faults[] = {&s.fail_window, &s.ignore_window, &s.fail_window_read, &s.fail_page};
+    for (unsigned i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i)
+    {
+        _setup(separate, SC101IOT_SCCB_ADDR);
+        s.hd = true;
+        _init(true);
+        *faults[i] = true;
+        const esp_err_t expected = s.ignore_window ? ESP_ERR_INVALID_RESPONSE : ESP_FAIL;
+        assert(s.ops->start() == expected && !s.dvp && !s.streaming && s.levels[48]);
+        *faults[i] = false;
+        assert(s.ops->start() == ESP_OK && s.dvp && s.streaming && s.width == 1280);
+        assert(s.ops->stop() == ESP_OK);
+        _close();
+    }
 }
 
 int main(void)
@@ -398,6 +551,7 @@ int main(void)
         _close();
         _test_module(i, OV3640_SCCB_ADDR);
         _test_module(i, SC101IOT_SCCB_ADDR);
+        _test_sc_hd(i);
     }
     return 0;
 }

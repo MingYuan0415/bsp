@@ -20,7 +20,13 @@
 #define CAMERA_RESET GPIO_NUM_53
 #define CAMERA_PWDN GPIO_NUM_48
 #define CAMERA_LIGHT GPIO_NUM_34
-#define CAMERA_PCLK_DELAY_REG 0x3640U
+#define SC101IOT_PAGE_SELECT 0xf0U
+#define SC101IOT_WINDOW_PAGE 0x01U
+#define SC101IOT_WINDOW_START 0x70U
+#define SC101IOT_PCLK_PAGE 0x36U
+#define SC101IOT_PCLK_DELAY 0x40U
+#define SC101IOT_NATIVE_WIDTH 1280U
+#define SC101IOT_NATIVE_HEIGHT 720U
 
 /* Boot owns the slot and sensor. The camera worker alone operates the sensor
  * and light between start and stop. Only DVP waiters cross this boundary. */
@@ -228,16 +234,84 @@ static esp_err_t _camera_detect(uint16_t address)
     for (uint32_t i = 0; i < formats.count; ++i)
     {
         const esp_cam_sensor_format_t *format = &formats.format_array[i];
-        if (format->port == ESP_CAM_SENSOR_DVP && format->format == ESP_CAM_SENSOR_PIXFORMAT_YUV422_UYVY &&
-                format->width == BOARD_CAMERA_WIDTH && format->height == BOARD_CAMERA_HEIGHT &&
-                format->xclk == (s_camera.sc101iot ? 20000000 : 24000000) &&
-                format->fps == (s_camera.sc101iot ? 15 : 30))
+        if (format->port != ESP_CAM_SENSOR_DVP || format->format != ESP_CAM_SENSOR_PIXFORMAT_YUV422_UYVY ||
+                format->xclk != (s_camera.sc101iot ? 20000000 : 24000000))
+        {
+            continue;
+        }
+        if (s_camera.sc101iot && format->width == SC101IOT_NATIVE_WIDTH &&
+                format->height == SC101IOT_NATIVE_HEIGHT && format->fps == 25)
         {
             s_camera.format = format;
             return ESP_OK;
         }
+        if (format->width == BOARD_CAMERA_WIDTH && format->height == BOARD_CAMERA_HEIGHT &&
+                format->fps == (s_camera.sc101iot ? 15 : 30))
+        {
+            s_camera.format = format;
+        }
     }
-    return ESP_ERR_NOT_SUPPORTED;
+    return s_camera.format != NULL ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
+
+/* The SC101IOT raw register ioctl takes an 8-bit offset in the current page.
+ * Set the page explicitly after each mode table. */
+static esp_err_t _camera_sc_page(uint8_t page)
+{
+    esp_cam_sensor_reg_val_t reg = {.regaddr = SC101IOT_PAGE_SELECT, .value = page};
+    return esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_S_REG, &reg);
+}
+
+static esp_err_t _camera_sc_write_verified(uint8_t address, uint8_t value)
+{
+    esp_cam_sensor_reg_val_t reg = {.regaddr = address, .value = value};
+    esp_err_t result = esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_S_REG, &reg);
+    if (result == ESP_OK)
+    {
+        result = esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_G_REG, &reg);
+    }
+    if (result == ESP_OK && reg.value != value)
+    {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    return result;
+}
+
+static esp_err_t _camera_sc_pclk(void)
+{
+    esp_err_t result = _camera_sc_page(SC101IOT_PCLK_PAGE);
+    esp_cam_sensor_reg_val_t reg = {.regaddr = SC101IOT_PCLK_DELAY};
+    if (result == ESP_OK)
+    {
+        result = esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_G_REG, &reg);
+    }
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    /* The S31 board needs zero PCLK delay. Preserve the other fields. */
+    return _camera_sc_write_verified(SC101IOT_PCLK_DELAY, reg.value & ~3U);
+}
+
+/* The 15 fps table crops the native array. Reapply that window to the
+ * 25 fps timing before starting DVP. Each third byte packs end:start MSBs. */
+static esp_err_t _camera_sc_window(void)
+{
+    const uint16_t left = (SC101IOT_NATIVE_WIDTH - BOARD_CAMERA_WIDTH) / 2U;
+    const uint16_t top = (SC101IOT_NATIVE_HEIGHT - BOARD_CAMERA_HEIGHT) / 2U;
+    const uint16_t right = left + BOARD_CAMERA_WIDTH;
+    const uint16_t bottom = top + BOARD_CAMERA_HEIGHT;
+    const uint8_t window[] =
+    {
+        (uint8_t)left, (uint8_t)right, ((right >> 8) << 4) | (left >> 8),
+        (uint8_t)top, (uint8_t)bottom, ((bottom >> 8) << 4) | (top >> 8),
+    };
+    esp_err_t result = _camera_sc_page(SC101IOT_WINDOW_PAGE);
+    for (size_t i = 0; result == ESP_OK && i < sizeof(window); ++i)
+    {
+        result = _camera_sc_write_verified(SC101IOT_WINDOW_START + i, window[i]);
+    }
+    return result;
 }
 
 static esp_err_t _camera_configure(void)
@@ -245,13 +319,13 @@ static esp_err_t _camera_configure(void)
     esp_err_t result = esp_cam_sensor_set_format(s_camera.sensor, s_camera.format);
     if (result == ESP_OK && s_camera.sc101iot)
     {
-        /* The S31 board requires zero PCLK delay after the mode table. */
-        esp_cam_sensor_reg_val_t reg = {.regaddr = CAMERA_PCLK_DELAY_REG};
-        result = esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_G_REG, &reg);
+        if (s_camera.format->fps == 25)
+        {
+            result = _camera_sc_window();
+        }
         if (result == ESP_OK)
         {
-            reg.value &= ~3U;
-            result = esp_cam_sensor_ioctl(s_camera.sensor, ESP_CAM_SENSOR_IOC_S_REG, &reg);
+            result = _camera_sc_pclk();
         }
     }
     return result;
