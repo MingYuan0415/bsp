@@ -123,10 +123,12 @@ static bsp_power_info_t _sample(uint16_t status, uint16_t mv, uint16_t soc,
     {
         assert(info.battery_percent == -1 && info.battery_voltage_mv == 0);
         assert(!info.is_charging && !info.is_discharging);
+        assert(!info.battery_current_valid && info.battery_current_ma == 0);
     }
     else
     {
         assert(s_reads == 4 && info.battery_voltage_mv == mv && info.battery_percent == soc);
+        assert(info.battery_current_valid && info.battery_current_ma == ma);
     }
     return info;
 }

@@ -90,6 +90,8 @@ typedef struct bsp_power_info
     bool is_vbus_good;           /**< Valid VBUS state. */
     uint16_t vbus_voltage_mv;    /**< VBUS millivolts. */
     uint16_t system_voltage_mv;  /**< System rail millivolts. */
+    int16_t battery_current_ma;  /**< Signed battery current in mA; positive when charging. */
+    bool battery_current_valid;  /**< Whether battery_current_ma was read successfully. */
 } bsp_power_info_t;
 
 /** @brief One synchronized six-axis IMU sample. */

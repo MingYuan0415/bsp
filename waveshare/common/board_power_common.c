@@ -52,6 +52,8 @@ esp_err_t board_power_get_info(bsp_power_info_t *info)
     info->is_vbus_good       = axp_info.is_vbus_good;
     info->vbus_voltage_mv    = axp_info.vbus_voltage_mv;
     info->system_voltage_mv  = axp_info.system_voltage_mv;
+    info->battery_current_ma = 0;
+    info->battery_current_valid = false;
 
     return result;
 }

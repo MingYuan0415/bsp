@@ -149,5 +149,7 @@ esp_err_t board_gauge_read(bsp_power_info_t *info)
     info->battery_percent = (int8_t)soc;
     info->is_charging = charging;
     info->is_discharging = (status & BQ_DSG) && (int16_t)current < 0;
+    info->battery_current_ma = (int16_t)current;
+    info->battery_current_valid = true;
     return ESP_OK;
 }
