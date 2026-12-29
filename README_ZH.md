@@ -58,7 +58,7 @@ DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验�
 PSRAM Direct DMA 和 TE；80 MHz 为厂商参考时钟，须在真机验证后再启用 PSRAM 直 DMA。
 [Mosaico 显示配置](espressif/esp-mosaico/board_display_profile.h)固定为
 480 x 480 RGB565、40 MHz 四线 QSPI，传输请求和 DMA 行数上限均为 30 行，
-队列深度为 5，水平刷写按 4 像素对齐。启用 PSRAM 直连 DMA，关闭 TE。
+队列深度为 5，水平刷写按 4 像素对齐。启用 PSRAM 直连 DMA，默认使用局部刷新。启用 `BOARD_LCD_TE_SYNC` 后发送 `0x35`，并向显示适配器提供 GPIO43。
 
 行数描述 SPI 传输请求和 HAL 约定。IDF 6.1 按 DMA 描述符边界向上取整。
 估算内部中转缓冲区时可通过 `spi_bus_get_max_transaction_len()` 获取总线实际事务上限。
@@ -128,16 +128,17 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 
 | 功能 | 接线与行为 | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用电源轨，息屏时保持供电。启动 I2C 前，驱动将 GPIO60 从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
-| CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479 | `BSP_CAPABILITY_TOUCH` |
+| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。面板使用普通 Sleep In/Out。GPIO60 在 50 ms 内软启动共用扩展电源轨，息屏时保持供电。启动 I2C 前，驱动将 GPIO60 从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
+| CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479。无独立复位脚，熄屏时屏蔽触摸中断，显示恢复完成后重新开启。 | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
-| BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。 | `bsp_hal_get_imu()` |
-| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达 GPIO8 与 V1.0 状态灯 GPIO3 均支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。抬腕唤醒模式下关闭陀螺仪，加速度计以 50 Hz 运行。 | `bsp_hal_get_imu()` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达与 V1.0 的 GPIO3 状态灯支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| 马达 | GPIO8 使用 5 kHz、10 位 LEDC PWM，脉冲时长为 1–180 ms，由独立定时器截止。传入 0/0 取消脉冲。 | `bsp_power_ops_t.motor_pulse` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
-| SPI NAND | SPI2 QIO 20 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| SPI NAND | SPI2 QIO 40 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24。将 `board_nand.c` 的 `BOARD_NAND_CLOCK_HZ` 设为 20000000 可切回 20 MHz。 | `bsp_hal_get_media()` |
 | 左侧 H2 摄像头 | D0–D7 对应 GPIO16/15/33/4/14/12/18/13，VSYNC55、DE19、PCLK17。RESET53 低有效，PWDN48 高有效，补光灯 GPIO34 开漏低有效。 | `bsp_hal_get_camera()` |
-| USB CDC | TinyUSB 的 16 KiB 日志缓冲区为启动结果预留 384 字节。控制线变化后延迟 100 ms 发送，给主机打开串口后清空接收队列留出时间。通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。 | `bsp_usb_console.h` |
+| USB CDC | TinyUSB 的 16 KiB 日志缓冲区为启动结果预留 384 字节。控制线变化后延迟 100 ms 发送，给主机打开串口后清空接收队列留出时间。通过指定时序的 RTS/DTR 信号请求重启进入 ROM，另有独立的 CDC 命令用于软件重启应用。DTR 有效表示串口已打开。空闲串口在提交轻睡眠时断开，退出睡眠时重新连接。 | `bsp_usb_console.h`、`bsp_power_ops_t` |
 
 `bsp_hal_get_camera_left_connector()` 在 Mosaico 上返回 `H2`，空槽时也可读取。
 没有该插槽的板型返回 `NULL`。已注册的摄像头操作表通过 `max_fps` 提供最高采集帧率。
@@ -159,7 +160,7 @@ BQ27220 驱动逐项检查标准命令的返回结果。当电流为正且 Batte
 
 两版主板的 R28、R29 均为 100 kΩ，NS4150B 的增益为 300 kΩ / 100 kΩ，即 9.54 dB。
 ES8311 的增益计算将两路供电均按 3.3 V 估算，以便电池供电时留出余量。
-麦克风使用 ADC 输入，关闭 DAC 参考通道。板卡支持息屏后用 AI 键唤醒，CPU 待机关闭。
+麦克风使用 ADC 输入，关闭 DAC 参考通道。GPIO7 的 AI 键与 GPIO2 的可选 BMI270 抬腕检测均可唤醒轻睡眠中的设备，均为低电平有效。驱动读取 BMI270 锁存状态，区分抬腕与共用 GPIO2 的两颗 BMM150 的中断。
 
 ## 共用设备行为
 
@@ -246,7 +247,7 @@ diskio 驱动、blockdev 句柄、SPI 设备和 SPI2 总线。
 
 screen 操作只实现板级阶段，不负责同步上层消费者。调用 `suspend()` 前必须停止触摸/显示消费者、暂停渲染 worker，并通过 panel IO 栅栏排空 SPI/DMA。恢复时先调用 `resume_prepare()`，再恢复渲染、强制完整刷新并完成栅栏，最后调用 `resume_commit()` 显示面板和恢复触摸。输入任务休眠按 `prepare_sleep -> complete_sleep` 配对。
 
-EXIO3/5/6 没有直接连接 ESP32 GPIO，只能通过 TCA9554 在任务上下文轮询，不能注册为 RTC GPIO 唤醒源。触摸唤醒尚未实现，GPIO21 不在 wake descriptor 中；当前轻睡眠唤醒源只有 HOME 键 GPIO0，低电平有效。
+S3 的 EXIO3/5/6 没有直接连接 ESP32 GPIO，只能通过 TCA9554 在任务上下文轮询，不能注册为 RTC GPIO 唤醒源。触摸唤醒尚未实现，GPIO21 不在 wake descriptor 中；当前轻睡眠唤醒源只有 HOME 键 GPIO0，低电平有效。
 
 ## 宿主测试
 

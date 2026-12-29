@@ -108,7 +108,8 @@ vendor reference clock and must be verified on hardware before enabling PSRAM
 Direct DMA. The [Mosaico display profile](espressif/esp-mosaico/board_display_profile.h)
 fixes 480 x 480 RGB565, 40 MHz QSPI, 4 data lines, a 30-line transfer request
 and DMA limit, queue depth 5 and 4-pixel horizontal flush alignment. PSRAM
-direct DMA is enabled and TE is disabled.
+direct DMA is enabled. Partial refresh is the default. Enabling `BOARD_LCD_TE_SYNC`
+sends `0x35` and supplies GPIO43 to the display adapter.
 
 Line counts describe the requested SPI transfer size and the HAL contract.
 IDF 6.1 rounds the bus transaction limit to DMA descriptor boundaries. Read
@@ -192,16 +193,17 @@ releases media, audio, sensors, input and display before deleting the bus.
 
 | Function | Wiring and behavior | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared rail over 50 ms and keeps it on during screen-off. The driver holds GPIO60 low while switching from PWM to GPIO output before I2C starts. Failed cleanup can be retried. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
-| CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes | `BSP_CAPABILITY_TOUCH` |
+| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. The panel uses normal Sleep In/Out. GPIO60 ramps the shared expansion rail over 50 ms and keeps it on during screen-off. The driver holds GPIO60 low while switching from PWM to GPIO output before I2C starts. Failed cleanup can be retried. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
+| CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes. It has no separate reset, so the IRQ stays gated until resume commit and is not a wake source. | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
 | Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
-| BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. | `bsp_hal_get_imu()` |
-| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. They run at 20 Hz with regular repetitions. Each poll checks both data-ready flags independently. Valid vectors are finite, nonzero and within ±1300 µT on X/Y and ±2500 µT on Z. Individual axes may be zero. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor on GPIO8 and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
+| BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. Wrist wake runs the accelerometer at 50 Hz with the gyroscope off. | `bsp_hal_get_imu()` |
+| Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. They run at 20 Hz with regular repetitions. Each poll checks both data-ready flags independently. Valid vectors are finite, nonzero and within ±1300 µT on X/Y and ±2500 µT on Z. Individual axes may be zero. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
+| Motor | GPIO8 uses 5 kHz, 10-bit LEDC PWM. Each 1–180 ms pulse has an independent cutoff. A 0/0 request cancels it. | `bsp_power_ops_t.motor_pulse` |
 | ES8311 | `0x19`, I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40, PA GPIO45 | `bsp_hal_get_audio()` |
-| SPI NAND | SPI2 QIO at 20 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24 | `bsp_hal_get_media()` |
+| SPI NAND | SPI2 QIO at 40 MHz, CLK20, CS23, IO0–3 on GPIO21/22/25/24. Set `BOARD_NAND_CLOCK_HZ` in `board_nand.c` to 20000000 for 20 MHz. | `bsp_hal_get_media()` |
 | Left H2 camera | D0–D7 on GPIO16/15/33/4/14/12/18/13, VSYNC55, DE19, PCLK17. RESET53 is active low, PWDN48 active high, flash GPIO34 open drain active low. | `bsp_hal_get_camera()` |
-| USB CDC | The 16 KiB TinyUSB log buffer reserves 384 bytes for the runtime startup result. Output waits 100 ms after a control line change to allow the host to flush its input queue on open. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. | `bsp_usb_console.h` |
+| USB CDC | The 16 KiB TinyUSB log buffer reserves 384 bytes for the runtime startup result. Output waits 100 ms after a control line change to allow the host to flush its input queue on open. A timed RTS/DTR sequence selects ROM download. A separate CDC restart request boots the application. DTR signals an open console. An idle console detaches on light-sleep commit and reconnects on return. | `bsp_usb_console.h`, `bsp_power_ops_t` |
 
 `bsp_hal_get_camera_left_connector()` returns `H2` on Mosaico even when the
 slot is empty. Boards without that connector return `NULL`. The registered
@@ -244,8 +246,10 @@ on a wall charger from an idle cell.
 R28 and R29 are 100 kΩ on both revisions. The NS4150B gain of 300 kΩ / 100 kΩ
 is 9.54 dB. The ES8311 gain calculation uses 3.3 V for both supplies to
 leave headroom on battery power. The microphone uses the ADC without the
-DAC reference. The board supports screen-off with AI wake. CPU standby
-is disabled.
+DAC reference. The AI key on GPIO7 and optional BMI270 wrist detection on
+GPIO2 wake the board from light sleep. Both inputs are active low. The driver
+checks the latched wrist status to distinguish the BMI270 from the two
+BMM150s sharing GPIO2.
 
 ## Shared device behavior
 
@@ -389,11 +393,10 @@ force a full refresh and complete the fence, and finally call `resume_commit()`
 to show the panel and restore touch. Input task sleep is paired as
 `prepare_sleep -> complete_sleep`.
 
-EXIO3/5/6 are not wired directly to ESP32 GPIOs and can only be polled through
+On S3, EXIO3/5/6 are not wired directly to ESP32 GPIOs and can only be polled through
 the TCA9554 in task context; they cannot be registered as RTC GPIO wake
 sources. Touch wake is not implemented and GPIO21 is not in the wake
-descriptor; the only light-sleep wake source today is the HOME button on GPIO0,
-active low.
+descriptor. The S3 wakes from light sleep on the active-low HOME button on GPIO0.
 
 ## Host Tests
 

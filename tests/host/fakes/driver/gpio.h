@@ -5,6 +5,7 @@
 typedef int gpio_num_t;
 
 typedef int gpio_mode_t;
+#define GPIO_NUM_2 2
 #define GPIO_NUM_9 9
 #define GPIO_NUM_36 36
 #define GPIO_NUM_51 51

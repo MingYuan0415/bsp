@@ -7,6 +7,7 @@
 #include "board_gauge.h"
 #include "tusb.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -16,7 +17,8 @@
 
 #define BOARD_MOTOR_GPIO GPIO_NUM_8
 #define BOARD_IMU_ADDRESS 0x69U
-#define BOARD_MOTOR_PULSE_US 180000U
+#define BOARD_MOTOR_MAX_MS 180U
+#define BOARD_MOTOR_MAX_DUTY 1023U
 #define BOARD_LED_PULSE_US 750000U
 
 typedef struct board_magnetometer
@@ -30,6 +32,7 @@ static board_magnetometer_t s_magnets[2];
 static bmi270_handle_t s_imu;
 static uint32_t s_sequence;
 static bool s_imu_enabled;
+static bool s_wrist_enabled;
 static bool s_data_ready;
 
 typedef struct board_output
@@ -40,11 +43,24 @@ typedef struct board_output
     esp_timer_handle_t timer;
 } board_output_t;
 
-static board_output_t s_motor =
+static esp_timer_handle_t s_motor;
+static bool s_motor_test;
+static bool s_motor_channel;
+static bool s_motor_timer;
+static const ledc_timer_config_t s_motor_timer_cfg =
 {
-    .pin = BOARD_MOTOR_GPIO,
-    .active_level = 1,
-    .pulse_us = BOARD_MOTOR_PULSE_US,
+    .speed_mode = LEDC_LOW_SPEED_MODE,
+    .timer_num = LEDC_TIMER_0,
+    .duty_resolution = LEDC_TIMER_10_BIT,
+    .freq_hz = 5000,
+    .clk_cfg = LEDC_AUTO_CLK,
+};
+static const ledc_channel_config_t s_motor_channel_cfg =
+{
+    .gpio_num = BOARD_MOTOR_GPIO,
+    .speed_mode = LEDC_LOW_SPEED_MODE,
+    .channel = LEDC_CHANNEL_0,
+    .timer_sel = LEDC_TIMER_0,
 };
 static board_output_t s_led =
 {
@@ -81,8 +97,124 @@ static esp_err_t _imu_configure(uint32_t rate)
     return bmi2_set_sensor_config(config, 2, s_imu) == BMI2_OK ? ESP_OK : ESP_FAIL;
 }
 
+/* The pinned component exports the matching disable function from
+ * libbmi270_sensor but omits its prototype from bmi270_api.h. */
+extern int8_t bmi270_sensor_disable(const uint8_t *sensors, uint8_t count,
+                                    bmi270_handle_t dev);
+
+static const uint8_t s_wrist_sensors[] = {BMI2_ACCEL, BMI2_WRIST_WEAR_WAKE_UP};
+
+static esp_err_t _imu_disarm_wrist(void)
+{
+    const struct bmi2_sens_int_config map =
+    {
+        .type = BMI2_WRIST_WEAR_WAKE_UP,
+        .hw_int_pin = BMI2_INT_NONE,
+    };
+    if (bmi270_map_feat_int(&map, 1, s_imu) != BMI2_OK ||
+            bmi270_sensor_disable(s_wrist_sensors, 2, s_imu) != BMI2_OK ||
+            _imu_configure(100U) != ESP_OK)
+    {
+        return ESP_FAIL;
+    }
+    s_wrist_enabled = false;
+    return ESP_OK;
+}
+
+static esp_err_t _imu_set_wrist_wake(bool enabled)
+{
+    if (enabled == s_wrist_enabled)
+    {
+        return ESP_OK;
+    }
+    if (!s_imu || s_imu_enabled)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!enabled)
+    {
+        return _imu_disarm_wrist();
+    }
+
+    const struct bmi2_sens_int_config map =
+    {
+        .type = BMI2_WRIST_WEAR_WAKE_UP,
+        .hw_int_pin = BMI2_INT1,
+    };
+    const gpio_config_t gpio =
+    {
+        .pin_bit_mask = 1ULL << BOARD_SENSOR_INT,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    const struct bmi2_int_pin_config pin =
+    {
+        .pin_type = BMI2_INT1,
+        .int_latch = BMI2_INT_LATCH,
+        .pin_cfg[0] = {
+            .input_en = BMI2_INT_INPUT_DISABLE,
+            .lvl = BMI2_INT_ACTIVE_LOW,
+            .od = BMI2_INT_OPEN_DRAIN,
+            .output_en = BMI2_INT_OUTPUT_ENABLE,
+        },
+    };
+    struct bmi2_sens_config accel = {.type = BMI2_ACCEL};
+    if (gpio_config(&gpio) != ESP_OK ||
+            bmi2_get_sensor_config(&accel, 1, s_imu) != BMI2_OK)
+    {
+        return ESP_FAIL;
+    }
+    accel.cfg.acc.odr = BMI2_ACC_ODR_50HZ;
+    accel.cfg.acc.bwp = BMI2_ACC_NORMAL_AVG4;
+    accel.cfg.acc.filter_perf = BMI2_POWER_OPT_MODE;
+    uint16_t stale;
+    /* Resume retries cleanup if rollback of a partial arm fails. */
+    s_wrist_enabled = true;
+    if (bmi2_set_sensor_config(&accel, 1, s_imu) != BMI2_OK ||
+            bmi2_set_int_pin_config(&pin, s_imu) != BMI2_OK ||
+            bmi270_sensor_enable(s_wrist_sensors, 2, s_imu) != BMI2_OK ||
+            bmi270_map_feat_int(&map, 1, s_imu) != BMI2_OK ||
+            bmi2_set_adv_power_save(BMI2_ENABLE, s_imu) != BMI2_OK ||
+            bmi2_get_int_status(&stale, s_imu) != BMI2_OK)
+    {
+        (void)_imu_disarm_wrist();
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t _imu_take_wrist_wake(bool *raised)
+{
+    if (raised == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *raised = false;
+    if (!s_wrist_enabled)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* The two BMM150s share the active-low wire. Only the BMI270's
+     * latched wrist status is evidence of a raise. Reading it clears it. */
+    if (gpio_get_level(BOARD_SENSOR_INT) == 0)
+    {
+        uint16_t status;
+        if (bmi2_get_int_status(&status, s_imu) != BMI2_OK)
+        {
+            return ESP_FAIL;
+        }
+        *raised = (status & BMI270_WRIST_WAKE_UP_STATUS_MASK) != 0;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t _imu_enable(bool enabled)
 {
+    if (enabled && s_wrist_enabled && _imu_set_wrist_wake(false) != ESP_OK)
+    {
+        return ESP_FAIL;
+    }
     if (s_imu_enabled == enabled)
     {
         return ESP_OK;
@@ -147,10 +279,33 @@ static esp_err_t _imu_interrupt(bool *active)
     return active == NULL ? ESP_ERR_INVALID_ARG : ESP_ERR_NOT_SUPPORTED;
 }
 
+static bool _console_active(void)
+{
+    return tud_inited() && tud_cdc_n_connected(0);
+}
+
+/* The S31 USB controller can retain a stale connection across light sleep.
+ * A soft detach lets the host enumerate CDC again on wake. */
+static void _set_console_sleep(bool sleep)
+{
+    if (!tud_inited())
+    {
+        return;
+    }
+    if (sleep)
+    {
+        tud_disconnect();
+    }
+    else
+    {
+        tud_connect();
+    }
+}
+
 static bool _power_available(void)
 {
     /* Hardware shutdown and diagnostics remain usable without a gauge. */
-    return s_motor.timer != NULL;
+    return s_motor != NULL;
 }
 
 static esp_err_t _power_info(bsp_power_info_t *info)
@@ -176,6 +331,102 @@ static esp_err_t _power_off(void)
     /* If external power kept us running, release SAM8108 and report it. */
     gpio_set_level(BOARD_SHUTDOWN_GPIO, 1);
     return ESP_ERR_INVALID_STATE;
+}
+
+static void _motor_off(void *arg)
+{
+    (void)arg;
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+}
+
+static esp_err_t _motor_init(void)
+{
+    const esp_timer_create_args_t timer =
+    {
+        .callback = _motor_off,
+        .name = "motor_off",
+    };
+    esp_err_t result = ledc_timer_config(&s_motor_timer_cfg);
+    if (result == ESP_OK)
+    {
+        s_motor_timer = true;
+        result = ledc_channel_config(&s_motor_channel_cfg);
+    }
+    if (result == ESP_OK)
+    {
+        s_motor_channel = true;
+        result = esp_timer_create(&timer, &s_motor);
+    }
+    return result;
+}
+
+static esp_err_t _motor_pulse(uint8_t duty_percent, uint16_t duration_ms)
+{
+    if (duty_percent > 100U || duration_ms > BOARD_MOTOR_MAX_MS ||
+            (duty_percent == 0) != (duration_ms == 0))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_motor)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_motor_test = false;
+    esp_err_t result = esp_timer_stop_blocking(s_motor, portMAX_DELAY);
+    if (result == ESP_OK && duty_percent)
+    {
+        const uint32_t duty = (duty_percent * BOARD_MOTOR_MAX_DUTY + 50U) / 100U;
+        result = ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
+        if (result == ESP_OK)
+        {
+            result = ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+        }
+        if (result == ESP_OK)
+        {
+            result = esp_timer_start_once(s_motor, duration_ms * 1000U);
+        }
+    }
+    if (!duty_percent || result != ESP_OK)
+    {
+        _motor_off(NULL);
+    }
+    return result;
+}
+
+static esp_err_t _motor_deinit(void)
+{
+    esp_err_t result = ESP_OK;
+    if (s_motor)
+    {
+        result = _motor_pulse(0, 0);
+        if (result == ESP_OK)
+        {
+            result = esp_timer_delete(s_motor);
+            if (result == ESP_OK)
+            {
+                s_motor = NULL;
+            }
+        }
+    }
+    if (result == ESP_OK && s_motor_channel)
+    {
+        ledc_channel_config_t channel = s_motor_channel_cfg;
+        channel.deconfigure = true;
+        result = ledc_channel_config(&channel);
+        s_motor_channel = result != ESP_OK;
+    }
+    if (result == ESP_OK && s_motor_timer)
+    {
+        ledc_timer_config_t timer = s_motor_timer_cfg;
+        result = ledc_timer_pause(timer.speed_mode, timer.timer_num);
+        if (result == ESP_OK)
+        {
+            timer.deconfigure = true;
+            result = ledc_timer_config(&timer);
+            s_motor_timer = result != ESP_OK;
+        }
+    }
+    return result;
 }
 
 static void _output_off(void *arg)
@@ -296,7 +547,14 @@ static void _power_diagnostics(bool active, bool motor, bool led,
 {
     /* One worker iteration can carry both requests. Let each pulse expire
      * independently, including when another request arrives meanwhile. */
-    _output_test(&s_motor, active, motor);
+    if (active && motor)
+    {
+        s_motor_test = _motor_pulse(100, BOARD_MOTOR_MAX_MS) == ESP_OK;
+    }
+    else if (!active && s_motor_test)
+    {
+        (void)_motor_pulse(0, 0);
+    }
     _output_test(&s_led, active, led);
     for (unsigned i = 0; i < 2; ++i)
     {
@@ -346,7 +604,7 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
                              bsp_capabilities_t *capabilities)
 {
     s_led.pin = revision->status_led;
-    esp_err_t result = _output_init(&s_motor);
+    esp_err_t result = _motor_init();
     if (result != ESP_OK)
     {
         return result;
@@ -374,6 +632,9 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
         .get_info = _power_info,
         .power_off = _power_off,
         .diagnostics = _power_diagnostics,
+        .motor_pulse = _motor_pulse,
+        .console_active = _console_active,
+        .set_console_sleep = _set_console_sleep,
         .has_status_led = s_led.timer != NULL,
     };
     result = bsp_hal_register_power(&power);
@@ -394,6 +655,8 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
             .set_enabled = _imu_enable,
             .get_data_ready = _imu_data_ready,
             .get_interrupt_level = _imu_interrupt,
+            .set_wrist_wake = _imu_set_wrist_wake,
+            .take_wrist_wake = _imu_take_wrist_wake,
         };
         result = bsp_hal_register_imu(&imu);
         if (result == ESP_OK)
@@ -409,13 +672,14 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
 
 esp_err_t board_sensors_deinit(void)
 {
-    esp_err_t motor = _output_deinit(&s_motor);
+    esp_err_t motor = _motor_deinit();
     esp_err_t led = _output_deinit(&s_led);
     if (motor != ESP_OK || led != ESP_OK)
     {
         return motor != ESP_OK ? motor : led;
     }
-    if (s_imu && (_imu_enable(false) != ESP_OK || bmi270_sensor_del(&s_imu) != ESP_OK))
+    if (s_imu && (_imu_set_wrist_wake(false) != ESP_OK ||
+                  _imu_enable(false) != ESP_OK || bmi270_sensor_del(&s_imu) != ESP_OK))
     {
         return ESP_FAIL;
     }

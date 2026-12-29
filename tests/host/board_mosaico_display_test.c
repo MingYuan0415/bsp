@@ -23,6 +23,7 @@ static bool s_expect_fail_touch;
 static bool s_bus_live, s_spi_io_live, s_touch_io_live;
 static bool s_panel_live, s_touch_live;
 static bool s_visible, s_irq, s_fail_irq, s_fail_panel_off, s_wrote;
+static bool s_panel_sleeping;
 static uint8_t s_percent;
 
 void mosaico_display_expect(void *bus, int clk, int reset, bool fail_touch)
@@ -37,6 +38,7 @@ void mosaico_display_expect(void *bus, int clk, int reset, bool fail_touch)
     s_irq = false;
     s_wrote = false;
     s_percent = 0;
+    s_panel_sleeping = false;
 }
 
 esp_err_t spi_bus_initialize(spi_host_device_t host,
@@ -77,6 +79,27 @@ esp_err_t esp_lcd_new_panel_io_spi(spi_host_device_t host,
     *out_io = &s_spi_io_live;
     s_spi_io_live = true;
     return ESP_OK;
+}
+
+esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io,
+                                    int command,
+                                    const void *param,
+                                    size_t param_size)
+{
+    assert(io == &s_spi_io_live && s_spi_io_live && s_panel_live);
+    assert(param == NULL && param_size == 0);
+    if (command == 0x02001000)
+    {
+        s_panel_sleeping = true;
+        return ESP_OK;
+    }
+    if (command == 0x02001100)
+    {
+        s_panel_sleeping = false;
+        return ESP_OK;
+    }
+    assert(false);
+    return ESP_ERR_INVALID_ARG;
 }
 
 esp_err_t esp_lcd_new_panel_co5300(esp_lcd_panel_io_handle_t io,
@@ -173,6 +196,7 @@ esp_err_t esp_lcd_panel_del(esp_lcd_panel_handle_t panel)
     assert(panel == &s_panel_live && s_panel_live && s_spi_io_live);
     s_panel_live = false;
     s_visible = false;
+    s_panel_sleeping = false;
     return ESP_OK;
 }
 
@@ -223,35 +247,44 @@ void mosaico_display_test_screen(void)
     assert(port->width == BOARD_LCD_HOR_RES && port->height == BOARD_LCD_VER_RES);
     assert(ops->is_available() && ops->is_suspended() && ops->is_suspend_committed());
     assert(!s_visible && !s_irq && !s_wrote && ops->get_brightness() == UINT8_MAX);
+    assert(!s_panel_sleeping);
     assert(ops->resume_prepare() == ESP_OK && ops->is_suspended() && !s_wrote);
     assert(!s_visible && !s_irq);
+    assert(!s_panel_sleeping);
     assert(ops->resume_commit() == ESP_OK && s_visible && s_irq && s_percent == 100U);
-    assert(!ops->is_suspended());
+    assert(!ops->is_suspended() && !s_panel_sleeping);
     assert(ops->suspend() == ESP_OK && ops->is_suspended() && !s_visible && !s_irq);
-    assert(ops->resume_prepare() == ESP_OK && ops->resume_commit() == ESP_OK);
-    assert(s_visible && s_irq);
+    assert(s_panel_sleeping);
+    assert(ops->resume_prepare() == ESP_OK && !s_panel_sleeping &&
+           !s_visible && !s_irq);
+    assert(ops->resume_commit() == ESP_OK && s_visible && s_irq);
     assert(ops->set_brightness(0U) == ESP_OK && ops->get_brightness() == 0U && s_percent == 0U);
     assert(ops->set_brightness_temp(UINT8_MAX) == ESP_OK && s_percent == 100U);
     assert(ops->get_brightness() == 0U);
     assert(ops->suspend() == ESP_OK && ops->set_brightness_temp(0U) == ESP_OK);
+    assert(s_panel_sleeping && !s_visible && !s_irq);
     assert(s_percent == 100U && ops->get_brightness() == 0U);
-    assert(ops->resume_prepare() == ESP_OK && ops->resume_commit() == ESP_OK);
+    assert(ops->resume_prepare() == ESP_OK && !s_panel_sleeping &&
+           !s_visible && !s_irq);
+    assert(ops->resume_commit() == ESP_OK && s_visible && s_irq);
     assert(s_percent == 0U && s_visible && s_irq);
     assert(ops->suspend() == ESP_OK && ops->resume_prepare() == ESP_OK);
+    assert(!s_panel_sleeping && !s_visible && !s_irq);
     s_fail_irq = true;
     assert(ops->resume_commit() != ESP_OK && !s_fail_irq);
     assert(!s_visible && !s_irq && ops->is_suspended() && ops->is_suspend_committed());
     assert(ops->resume_prepare() == ESP_OK && ops->resume_commit() == ESP_OK);
-    assert(s_visible && s_irq);
+    assert(s_visible && s_irq && !s_panel_sleeping);
     s_fail_panel_off = true;
     assert(ops->suspend() != ESP_OK && !s_fail_panel_off && s_irq && s_visible);
-    assert(!ops->is_suspended());
+    assert(!ops->is_suspended() && !s_panel_sleeping);
     assert(ops->suspend() == ESP_OK && ops->is_suspended() && ops->is_suspend_committed());
-    assert(!s_visible && !s_irq);
+    assert(!s_visible && !s_irq && s_panel_sleeping);
 }
 
 void mosaico_display_assert_released(void)
 {
     assert(!s_bus_live && !s_spi_io_live && !s_touch_io_live);
     assert(!s_panel_live && !s_touch_live && !s_visible && !s_irq);
+    assert(!s_panel_sleeping);
 }

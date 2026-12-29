@@ -3,6 +3,7 @@
 #include "esp_nand_blockdev.h"
 
 #define MEDIA_HOST SPI2_HOST
+#define BOARD_NAND_CLOCK_HZ 40000000
 
 static bool s_bus;
 static spi_device_handle_t s_spi;
@@ -51,7 +52,7 @@ esp_err_t board_nand_open(esp_blockdev_handle_t *device)
     const spi_device_interface_config_t spi =
     {
         .command_bits = 8,
-        .clock_speed_hz = 20000000,
+        .clock_speed_hz = BOARD_NAND_CLOCK_HZ,
         .spics_io_num = GPIO_NUM_23,
         .queue_size = 4,
         .flags = SPI_DEVICE_HALFDUPLEX,

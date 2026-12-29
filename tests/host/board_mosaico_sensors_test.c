@@ -5,6 +5,7 @@
 #include "board_init.h"
 #include "board_gauge.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "mosaico_motion.h"
@@ -24,9 +25,107 @@ static bool s_v10;
 static bool s_mock_bus;
 static bool s_no_devices;
 static bool s_usb;
+static bool s_detached;
 static bool s_fail_start;
 static bool s_fail_create_led;
 static bool s_gauge;
+static struct
+{
+    bool timer;
+    bool channel;
+    bool paused;
+    uint32_t duty;
+    uint32_t pending_duty;
+    bool duty_pending;
+    unsigned stop_level;
+    bool stopped;
+} s_ledc;
+
+esp_err_t ledc_timer_config(const ledc_timer_config_t *timer)
+{
+    assert(timer != NULL);
+    assert(timer->speed_mode == LEDC_LOW_SPEED_MODE);
+    assert(timer->timer_num == LEDC_TIMER_0);
+    assert(timer->duty_resolution == LEDC_TIMER_10_BIT);
+    assert(timer->freq_hz == 5000 && timer->clk_cfg == LEDC_AUTO_CLK);
+    if (timer->deconfigure)
+    {
+        assert(s_ledc.timer && s_ledc.paused);
+        s_ledc.timer = false;
+        s_ledc.paused = false;
+    }
+    else
+    {
+        assert(!s_ledc.timer);
+        s_ledc.timer = true;
+        s_ledc.paused = false;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ledc_channel_config(const ledc_channel_config_t *channel)
+{
+    assert(channel != NULL);
+    assert(channel->gpio_num == 8 && channel->speed_mode == LEDC_LOW_SPEED_MODE);
+    assert(channel->channel == LEDC_CHANNEL_0 && channel->timer_sel == LEDC_TIMER_0);
+    assert(s_ledc.timer);
+    if (channel->deconfigure)
+    {
+        assert(s_ledc.channel);
+        s_ledc.channel = false;
+    }
+    else
+    {
+        assert(!s_ledc.channel);
+        s_ledc.channel = true;
+        s_ledc.duty = 0;
+        s_ledc.pending_duty = 0;
+        s_ledc.duty_pending = false;
+        s_ledc.stopped = false;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ledc_timer_pause(int mode, int timer)
+{
+    assert(mode == LEDC_LOW_SPEED_MODE && timer == LEDC_TIMER_0);
+    assert(s_ledc.timer && !s_ledc.paused);
+    s_ledc.paused = true;
+    return ESP_OK;
+}
+
+esp_err_t ledc_set_duty(int mode, int channel, uint32_t duty)
+{
+    assert(mode == LEDC_LOW_SPEED_MODE && channel == LEDC_CHANNEL_0);
+    assert(s_ledc.timer && s_ledc.channel && !s_ledc.paused);
+    assert(duty <= 1023U);
+    s_ledc.pending_duty = duty;
+    s_ledc.duty_pending = true;
+    return ESP_OK;
+}
+
+esp_err_t ledc_update_duty(int mode, int channel)
+{
+    assert(mode == LEDC_LOW_SPEED_MODE && channel == LEDC_CHANNEL_0);
+    assert(s_ledc.timer && s_ledc.channel && !s_ledc.paused && s_ledc.duty_pending);
+    s_ledc.duty = s_ledc.pending_duty;
+    s_ledc.duty_pending = false;
+    s_ledc.stopped = false;
+    return ESP_OK;
+}
+
+esp_err_t ledc_stop(int mode, int channel, int level)
+{
+    assert(mode == LEDC_LOW_SPEED_MODE && channel == LEDC_CHANNEL_0);
+    assert(s_ledc.timer && s_ledc.channel);
+    assert(level == 0);
+    s_ledc.duty = 0;
+    s_ledc.pending_duty = 0;
+    s_ledc.duty_pending = false;
+    s_ledc.stop_level = (unsigned)level;
+    s_ledc.stopped = true;
+    return ESP_OK;
+}
 
 esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops)
 {
@@ -74,10 +173,30 @@ bool tud_inited(void)
     return s_usb;
 }
 
+bool tud_disconnect(void)
+{
+    assert(s_usb && !s_detached);
+    s_detached = true;
+    return true;
+}
+
+bool tud_connect(void)
+{
+    assert(s_usb && s_detached);
+    s_detached = false;
+    return true;
+}
+
+bool tud_cdc_n_connected(uint8_t itf)
+{
+    assert(itf == 0);
+    return tud_mounted();
+}
+
 bool tud_mounted(void)
 {
     assert(s_usb);
-    return true;
+    return !s_detached;
 }
 
 int64_t esp_timer_get_time(void)
@@ -126,9 +245,19 @@ esp_err_t esp_timer_delete(esp_timer_handle_t timer)
 
 int gpio_config(const gpio_config_t *config)
 {
-    assert(config->mode == GPIO_MODE_OUTPUT);
-    assert(config->pin_bit_mask == (1ULL << 8) ||
-           (s_v10 && config->pin_bit_mask == (1ULL << 3)));
+    if (config->pin_bit_mask == (1ULL << GPIO_NUM_2))
+    {
+        assert(config->mode == GPIO_MODE_INPUT);
+        assert(config->pull_up_en == GPIO_PULLUP_ENABLE);
+        assert(config->pull_down_en == GPIO_PULLDOWN_DISABLE);
+        assert(config->intr_type == GPIO_INTR_DISABLE);
+    }
+    else
+    {
+        assert(config->mode == GPIO_MODE_OUTPUT);
+        assert(config->pin_bit_mask == (1ULL << 8) ||
+               (s_v10 && config->pin_bit_mask == (1ULL << 3)));
+    }
     return ESP_OK;
 }
 
@@ -142,6 +271,57 @@ int gpio_set_level(gpio_num_t pin, unsigned level)
 void vTaskDelay(TickType_t ticks)
 {
     assert(s_level[57] == 0 && ticks == pdMS_TO_TICKS(500));
+}
+
+static void _test_motor(void)
+{
+    assert(s_power.motor_pulse != NULL);
+    assert(s_ledc.channel && !s_ledc.paused && !s_ledc.stopped);
+    assert(!s_timers[0].delay_us);
+
+    assert(s_power.motor_pulse(50, 100) == ESP_OK);
+    assert(s_ledc.duty == 512 && !s_ledc.duty_pending && !s_ledc.stopped);
+    assert(s_timers[0].delay_us == 100000);
+
+    assert(s_power.motor_pulse(100, 180) == ESP_OK);
+    assert(s_ledc.duty == 1023 && !s_ledc.stopped);
+    assert(s_timers[0].delay_us == 180000);
+
+    s_timers[0].delay_us = 0;
+    s_timers[0].config.callback(s_timers[0].config.arg);
+    assert(s_ledc.duty == 0 && s_ledc.stopped && s_ledc.stop_level == 0);
+
+    assert(s_power.motor_pulse(50, 100) == ESP_OK);
+    assert(s_ledc.duty == 512 && s_timers[0].delay_us == 100000);
+    assert(s_power.motor_pulse(0, 0) == ESP_OK);
+    assert(s_ledc.duty == 0 && s_ledc.stopped && !s_timers[0].delay_us);
+
+    assert(s_power.motor_pulse(50, 100) == ESP_OK);
+    assert(s_power.motor_pulse(101, 100) == ESP_ERR_INVALID_ARG);
+    assert(s_power.motor_pulse(50, 181) == ESP_ERR_INVALID_ARG);
+    assert(s_power.motor_pulse(50, 0) == ESP_ERR_INVALID_ARG);
+    assert(s_power.motor_pulse(0, 10) == ESP_ERR_INVALID_ARG);
+    assert(s_ledc.duty == 512 && s_timers[0].delay_us == 100000);
+
+    s_fail_start = true;
+    assert(s_power.motor_pulse(50, 100) == ESP_FAIL);
+    s_fail_start = false;
+    assert(s_ledc.duty == 0 && s_ledc.stopped && s_ledc.stop_level == 0);
+    assert(!s_timers[0].delay_us);
+
+    float fields[2][3] = {0};
+    bool valid[2] = {true, true};
+    assert(s_power.motor_pulse(50, 100) == ESP_OK);
+    s_power.diagnostics(true, false, false, fields, valid);
+    s_power.diagnostics(false, false, false, fields, valid);
+    assert(s_ledc.duty == 512 && !s_ledc.stopped);
+    assert(s_timers[0].delay_us == 100000);
+
+    s_power.diagnostics(true, true, false, fields, valid);
+    assert(s_ledc.duty == 1023 && !s_ledc.stopped);
+    assert(s_timers[0].delay_us == 180000);
+    s_power.diagnostics(false, false, false, fields, valid);
+    assert(s_ledc.duty == 0 && s_ledc.stopped && !s_timers[0].delay_us);
 }
 
 static void _test_diagnostics(void)
@@ -159,13 +339,13 @@ static void _test_diagnostics(void)
     assert(valid[0] && valid[1]);
     assert(fields[0][0] == -45 && fields[0][1] == 0 && fields[0][2] == 12);
     assert(fields[1][0] == 22 && fields[1][1] == 9 && fields[1][2] == -6);
-    assert(s_level[8] == 1 && s_timers[0].delay_us == 180000);
+    assert(s_ledc.duty == 1023 && !s_ledc.stopped && s_timers[0].delay_us == 180000);
     if (s_v10)
     {
         assert(s_level[3] == 0 && s_timers[1].delay_us == 750000);
     }
     s_timers[0].config.callback(s_timers[0].config.arg);
-    assert(s_level[8] == 0);
+    assert(s_ledc.duty == 0 && s_ledc.stopped && s_ledc.stop_level == 0);
 
     mosaico_magnet_sample(1, 1, NAN, 1, false);
     s_power.diagnostics(true, false, false, fields, valid);
@@ -183,13 +363,13 @@ static void _test_diagnostics(void)
     }
     s_fail_start = true;
     s_power.diagnostics(true, true, true, fields, valid);
-    assert(s_level[8] == 0 && (!s_v10 || s_level[3] == 1));
+    assert(s_ledc.duty == 0 && (!s_v10 || s_level[3] == 1));
     s_fail_start = false;
     s_power.diagnostics(true, true, true, fields, valid);
     s_power.diagnostics(false, true, true, fields, valid);
     assert(!valid[0] && !valid[1]);
     assert(!s_timers[0].delay_us && !s_timers[1].delay_us);
-    assert(s_level[8] == 0 && (!s_v10 || s_level[3] == 1));
+    assert(!s_ledc.duty && (!s_v10 || s_level[3] == 1));
     mosaico_magnet_assert_running(0);
 
     mosaico_magnet_ready(1, false);
@@ -258,6 +438,8 @@ static void _test_board(bool v10, bool missing)
     }
     assert(s_power.is_available() && s_power.has_status_led == v10);
     assert(s_power.poll_irq == NULL);
+    assert(s_ledc.timer && s_ledc.channel && !s_ledc.paused);
+    _test_motor();
     bsp_power_info_t info;
     if (missing)
     {
@@ -267,8 +449,14 @@ static void _test_board(bool v10, bool missing)
     {
         expected |= BSP_CAPABILITY_IMU | BSP_CAPABILITY_MAGNETOMETER;
         assert(s_power.get_info(&info) == ESP_OK && !info.is_vbus_connected);
+        assert(!s_power.console_active());
         s_usb = true;
         assert(s_power.get_info(&info) == ESP_OK && info.is_vbus_connected);
+        assert(s_power.console_active());
+        s_power.set_console_sleep(true);
+        assert(!s_power.console_active());
+        s_power.set_console_sleep(false);
+        assert(s_power.console_active());
         _test_diagnostics();
         mosaico_test_imu(&s_imu);
         float fields[2][3];
@@ -280,6 +468,7 @@ static void _test_board(bool v10, bool missing)
     assert(s_power.power_off() == ESP_ERR_INVALID_STATE && s_level[57] == 1);
     assert(board_sensors_deinit() == ESP_OK && !s_power.is_available() && !s_gauge);
     assert(!s_timers[0].config.callback && !s_timers[1].config.callback);
+    assert(!s_ledc.timer && !s_ledc.channel && !s_ledc.paused);
     mosaico_magnet_assert_released();
     mosaico_imu_assert_released();
 }
@@ -291,6 +480,7 @@ int main(void)
     bsp_capabilities_t caps = 0;
     assert(board_sensors_init(board_revision_lookup(0x0100), &s_mock_bus, &caps) == ESP_ERR_NO_MEM);
     assert(board_sensors_deinit() == ESP_OK && !s_timers[0].config.callback);
+    assert(!s_ledc.timer && !s_ledc.channel && !s_ledc.paused);
     s_fail_create_led = false;
     _test_board(true, false);
     _test_board(false, false);

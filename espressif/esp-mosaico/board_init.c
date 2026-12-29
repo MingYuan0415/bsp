@@ -144,9 +144,12 @@ bsp_capabilities_t board_get_capabilities(void)
 
 bsp_wakeup_descriptor_t board_get_wakeup_descriptor(void)
 {
+    const uint64_t wrist = (s_caps & BSP_CAPABILITY_IMU) ? 1ULL << BOARD_SENSOR_INT : 0;
     return (bsp_wakeup_descriptor_t)
     {
-        0
+        .gpio_mask = BOARD_INPUT_PIN_MASK | wrist,
+        .active_low_mask = BOARD_INPUT_PIN_MASK | wrist,
+        .wrist_mask = wrist,
     };
 }
 
@@ -216,6 +219,9 @@ esp_err_t board_init(void)
         return result;
     }
     s_caps = BSP_CAPABILITY_DISPLAY | BSP_CAPABILITY_TOUCH;
+    /* An EXT1 pad hold can survive a software reset during sleep recovery. */
+    gpio_hold_dis(BOARD_INPUT_HOME_GPIO);
+    gpio_hold_dis(BOARD_SENSOR_INT);
     result = board_input_start();
     if (result != ESP_OK)
     {

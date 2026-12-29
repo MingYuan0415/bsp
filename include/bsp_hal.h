@@ -186,6 +186,7 @@ typedef struct bsp_wakeup_descriptor
 {
     uint64_t gpio_mask;       /**< GPIOs enabled as wake sources. */
     uint64_t active_low_mask; /**< Wake sources active at low level. */
+    uint64_t wrist_mask;      /**< Subset that requires wrist detection and source verification. */
 } bsp_wakeup_descriptor_t;
 
 /**
@@ -260,6 +261,10 @@ typedef struct bsp_power_ops
     esp_err_t (*power_off)(void); /**< Optional; request a PMU shutdown while I2C is live. */
     /** Optional worker-only diagnostic sample and momentary output requests. */
     void (*diagnostics)(bool active, bool motor, bool led, float field_ut[2][3], bool valid[2]);
+    /** Start a bounded motor pulse (1..100%, 1..180 ms) or cancel with (0, 0). */
+    esp_err_t (*motor_pulse)(uint8_t duty_percent, uint16_t duration_ms);
+    bool (*console_active)(void); /**< Optional native USB console activity probe. */
+    void (*set_console_sleep)(bool sleep); /**< Detach at sleep commit and reconnect on return. */
     bool has_status_led; /**< Whether a software-controlled status LED is fitted. */
 } bsp_power_ops_t;
 
@@ -272,6 +277,8 @@ typedef struct bsp_imu_ops
     esp_err_t (*set_enabled)(bool enabled); /**< Enable or suspend sampling. */
     bool (*get_data_ready)(void); /**< Read the last data-ready level. */
     esp_err_t (*get_interrupt_level)(bool *active); /**< Read EXIO6 INT1. */
+    esp_err_t (*set_wrist_wake)(bool enabled); /**< Arm low-power wrist detection while sampling is stopped. */
+    esp_err_t (*take_wrist_wake)(bool *raised); /**< Acknowledge and verify the latched wrist source. */
 } bsp_imu_ops_t;
 
 /** @brief Board audio operations. */

@@ -9,6 +9,7 @@
 #define BOARD_SHUTDOWN_GPIO GPIO_NUM_57
 #define BOARD_CAMERA_LEFT_CONNECTOR "H2"
 
+#define BOARD_SENSOR_INT GPIO_NUM_2
 #define BOARD_INPUT_HOME_GPIO GPIO_NUM_7
 #define BOARD_INPUT_PIN_MASK (1ULL << BOARD_INPUT_HOME_GPIO)
 
@@ -22,7 +23,7 @@ esp_err_t board_init(void);
 esp_err_t board_deinit(void);
 /** @brief Return capabilities registered during this boot. */
 bsp_capabilities_t board_get_capabilities(void);
-/** @brief Report no CPU wake sources while standby is disabled. */
+/** @brief Report the AI key and optional shared sensor wake line. */
 bsp_wakeup_descriptor_t board_get_wakeup_descriptor(void);
 /** @brief Stop the common key sampler. */
 esp_err_t board_input_deinit(void);
