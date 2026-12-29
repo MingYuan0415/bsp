@@ -61,6 +61,11 @@ static bool _display_suspended(void)
     return !s_visible && !s_irq;
 }
 
+static bool _display_suspend_committed(void)
+{
+    return _display_suspended() && s_panel_asleep;
+}
+
 static uint8_t _display_brightness(void)
 {
     return s_brightness;
@@ -116,7 +121,7 @@ static esp_err_t _display_suspend(void)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    /* CST9220 has no reset pin and can stop acknowledging I2C in sleep. */
+    /* CST9220 shares reset with the panel. Gate its IRQ during screen-off. */
     if (s_irq)
     {
         esp_err_t result = gpio_intr_disable(TOUCH_INT);
@@ -181,7 +186,7 @@ static const bsp_screen_ops_t s_screen =
     .resume_prepare = _display_prepare,
     .resume_commit = _display_commit,
     .is_suspended = _display_suspended,
-    .is_suspend_committed = _display_suspended,
+    .is_suspend_committed = _display_suspend_committed,
     .set_brightness = _display_set_brightness,
     .set_brightness_temp = _display_temp,
     .get_brightness = _display_brightness,
@@ -256,6 +261,16 @@ esp_err_t board_display_init(const board_revision_t *revision, i2c_master_bus_ha
     {
         result = esp_lcd_panel_init(s_port.panel);
     }
+    /* Sleep Out relies on retained panel state. Keep the shared LCD/touch
+     * reset and the idle QSPI chip select deasserted during light sleep. */
+    if (result == ESP_OK)
+    {
+        result = gpio_sleep_sel_dis(revision->lcd_rst);
+    }
+    if (result == ESP_OK)
+    {
+        result = gpio_sleep_sel_dis(io.cs_gpio_num);
+    }
     if (result != ESP_OK)
     {
         return result;
@@ -318,6 +333,7 @@ esp_err_t board_display_deinit(void)
         }
         s_port.panel = NULL;
         s_visible = false;
+        s_panel_asleep = false;
     }
     if (s_port.panel_io)
     {

@@ -193,8 +193,8 @@ releases media, audio, sensors, input and display before deleting the bus.
 
 | Function | Wiring and behavior | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. The panel uses normal Sleep In/Out. GPIO60 ramps the shared expansion rail over 50 ms and keeps it on during screen-off. The driver holds GPIO60 low while switching from PWM to GPIO output before I2C starts. Failed cleanup can be retried. The panel stays hidden until the first frame commits. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
-| CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes. It has no separate reset, so the IRQ stays gated until resume commit and is not a wake source. | `BSP_CAPABILITY_TOUCH` |
+| CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared expansion rail over 50 ms and stays low through the PWM-to-GPIO handoff before I2C starts. Failed cleanup can be retried. CPU light sleep keeps GPIO60 low and both reset and CS high. Screen suspend commits after Sleep In succeeds. Sleep Out prepares the hidden panel for the first full frame. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
+| CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes. Touch shares LCD reset. The IRQ stays gated until resume commit and is excluded from wake sources. | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
 | Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
 | BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. Wrist wake runs the accelerometer at 50 Hz with the gyroscope off. | `bsp_hal_get_imu()` |

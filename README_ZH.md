@@ -128,8 +128,8 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 
 | 功能 | 接线与行为 | HAL/API |
 | --- | --- | --- |
-| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。面板使用普通 Sleep In/Out。GPIO60 在 50 ms 内软启动共用扩展电源轨，息屏时保持供电。启动 I2C 前，驱动将 GPIO60 从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。首帧提交后才点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
-| CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479。无独立复位脚，熄屏时屏蔽触摸中断，显示恢复完成后重新开启。 | `BSP_CAPABILITY_TOUCH` |
+| CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用扩展电源轨，启动 I2C 前从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。CPU 浅睡时 GPIO60 保持低电平，复位和 CS 保持高电平。Sleep In 成功后才算完成熄屏。Sleep Out 后写入完整首帧再点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
+| CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479。触摸与屏幕共用复位脚。熄屏时屏蔽触摸中断，显示恢复完成后重新开启。触摸不参与唤醒。 | `BSP_CAPABILITY_TOUCH` |
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。抬腕唤醒模式下关闭陀螺仪，加速度计以 50 Hz 运行。 | `bsp_hal_get_imu()` |

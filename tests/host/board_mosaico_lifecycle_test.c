@@ -22,6 +22,7 @@ static struct
     unsigned levels[64];
     int modes[64];
     bool held[64];
+    bool retained[64];
     bool timer;
     bool channel;
     bool paused;
@@ -52,6 +53,7 @@ enum
     FAULT_TIMER_DEINIT,
     FAULT_GPIO60_HIGH,
     FAULT_GPIO56_LOW,
+    FAULT_SLEEP_SEL_RESET,
 };
 
 static bool _fault_once(int fault)
@@ -130,6 +132,18 @@ int gpio_hold_en(gpio_num_t pin)
 int gpio_hold_dis(gpio_num_t pin)
 {
     s_state.held[pin] = false;
+    return ESP_OK;
+}
+
+int gpio_sleep_sel_dis(gpio_num_t pin)
+{
+    assert(pin >= 0 && pin < 64);
+    int reset = s_state.version == 0x0100 ? 42 : 44;
+    if (pin == reset && _fault_once(FAULT_SLEEP_SEL_RESET))
+    {
+        return ESP_FAIL;
+    }
+    s_state.retained[pin] = true;
     return ESP_OK;
 }
 
@@ -350,6 +364,9 @@ static void _test_init(uint16_t version, test_scenario_t scenario, esp_err_t exp
     assert(s_state.cache_configured == (expected != ESP_ERR_NOT_SUPPORTED));
     if (expected == ESP_OK)
     {
+        assert(s_state.retained[60] && s_state.retained[50]);
+        assert(s_state.retained[v10 ? 42 : 44]);
+        assert(!s_state.retained[v10 ? 44 : 42]);
         assert(bsp_is_initialized() && s_state.media);
         assert(bsp_get_capabilities() == (BSP_CAPABILITY_DISPLAY | BSP_CAPABILITY_TOUCH |
                                           BSP_CAPABILITY_INPUT | BSP_CAPABILITY_NAND |
@@ -398,6 +415,10 @@ static void _test_fault(uint16_t version, int fault)
         assert(s_state.levels[60] == 1);
         mosaico_display_assert_released();
         assert(bsp_deinit() == ESP_OK);
+        if (fault == FAULT_SLEEP_SEL_RESET)
+        {
+            _test_init(version, TEST_SCENARIO_NORMAL, ESP_OK);
+        }
     }
     else
     {
@@ -425,6 +446,8 @@ int main(void)
     _test_fault(0x0100, FAULT_GPIO60_HIGH);
     _test_fault(0x0102, FAULT_GPIO60_HIGH);
     _test_fault(0x0100, FAULT_GPIO56_LOW);
+    _test_fault(0x0100, FAULT_SLEEP_SEL_RESET);
+    _test_fault(0x0102, FAULT_SLEEP_SEL_RESET);
     _test_init(0x0101, TEST_SCENARIO_NORMAL, ESP_ERR_NOT_SUPPORTED);
     _test_init(0x0100, TEST_SCENARIO_FAIL_RAIL, ESP_FAIL);
     _test_init(0x0102, TEST_SCENARIO_FAIL_TOUCH, ESP_ERR_TIMEOUT);

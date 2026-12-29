@@ -59,6 +59,12 @@ static esp_err_t _board_output(gpio_num_t pin, gpio_mode_t mode, int level)
     {
         result = gpio_hold_dis(pin);
     }
+    if (result == ESP_OK)
+    {
+        /* Keep board power outputs driven in light sleep. R51 pulls the
+         * active-low VCC switch off if GPIO60 is left floating. */
+        result = gpio_sleep_sel_dis(pin);
+    }
     return result;
 }
 

@@ -205,11 +205,11 @@ typedef void (*bsp_input_cb_t)(bsp_key_t key, bsp_key_event_t event,
 typedef struct bsp_screen_ops
 {
     bool (*is_available)(void); /**< Report screen availability. */
-    esp_err_t (*suspend)(void); /**< Hibernate touch and remove LCD power. */
-    esp_err_t (*resume_prepare)(void); /**< Rebuild hidden screen hardware. */
+    esp_err_t (*suspend)(void); /**< Gate touch and enter board screen sleep. */
+    esp_err_t (*resume_prepare)(void); /**< Prepare the hidden panel for drawing. */
     esp_err_t (*resume_commit)(void);  /**< Show screen and enable touch IRQ. */
     bool (*is_suspended)(void);        /**< Report non-visible screen state. */
-    bool (*is_suspend_committed)(void); /**< Report complete rail-off state. */
+    bool (*is_suspend_committed)(void); /**< Report completed board screen sleep. */
     esp_err_t (*set_brightness)(uint8_t brightness); /**< Set and persist. */
     esp_err_t (*set_brightness_temp)(uint8_t brightness); /**< Set only. */
     uint8_t (*get_brightness)(void); /**< Return persistent brightness. */
