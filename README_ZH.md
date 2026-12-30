@@ -156,9 +156,19 @@ IDF 6.1 DVP 控制器以 VSYNC 结束帧，额外预留一行容纳 DMA 尾部�
 BQ27220 驱动逐项检查标准命令的返回结果。当电流为正且 BatteryStatus 未标记放电或充满时，
 驱动读取 GaugingStatus（0x0056）的 DSG 位，区分静置和充电。通信失败或回包的命令回显、
 长度、校验和有误时上报无效样本，未检测到电池时电量为 −1。
-驱动保留出厂电池参数且不写入配置。可选的 `read_gauge` 按字返回剩余、满充与设计容量（mAh）、
+
+[V1.0](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_v1.0.html)
+和 [V1.2](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide.html)
+均声明 `gauge_design_mah = 65`。BSP 在采样前确认电池存在并核对电量计型号。
+识别到 TI 的 3000 mAh 出厂参数或[乐鑫的 80 mAh 临时参数](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/master/components/esp-mosaico-bsp/onboard/battery.c)时，
+在 BQ27220 的 RAM 中将设计容量和初始满充容量设为 65 mAh 并回读校验。接近满充的学习窗口为 5 mAh。
+设计容量已匹配时，主机重启会保留学习到的满充容量。电量计断电后，下次主板启动会重新检查。
+未知配置保留原容量值。更新不改动放电曲线、充电器或 OTP。参见
+[TI SLUUBD4A](https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf) 第 1.1、3 和 6.1 节。
+
+可选的 `read_gauge` 按字返回剩余、满充与设计容量（mAh）、
 有符号平均电流与功率、放空与充满时间、芯片内部温度（0.1 °C 单位）、循环次数和健康度。
-时间值为 65535 表示不可用，正电流表示流入电池。`gauge_default_mah = 3000` 仅用于识别电量计的出厂参数。
+时间值为 65535 表示不可用，正电流表示流入电池。
 USB 主机枚举成功表示已接入 VBUS。仅靠电量计无法区分充满后仍接充电器与电池处于空闲状态。
 
 两版主板的 R28、R29 均为 100 kΩ，NS4150B 的增益为 300 kΩ / 100 kΩ，即 9.54 dB。
@@ -275,7 +285,8 @@ adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该
 套件负责。
 
 Mosaico 测试覆盖两版引脚、未知版本、缓存仲裁策略、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
-ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 通信故障、CDC 控制时序和日志保留
+ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 容量迁移、延迟回读、
+学习容量保留、配置中途主机复位及逐次 I2C 传输超时、CDC 控制时序和日志保留
 以及 NAND 卷头与 NVS 标记处理。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、SC101IOT 格式优先级、寄存器读写或回读校验失败后的重试、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
 
 独立的 ESP-IDF Linux 测试将正式媒体代码接入 128 MiB 模拟 NAND、Dhara、FatFs 和 VFS。

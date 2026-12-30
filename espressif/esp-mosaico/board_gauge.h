@@ -8,12 +8,22 @@
 extern "C" {
 #endif
 
+/** @brief Nominal capacity of the built-in ESP-Mosaico cell, in mAh. */
+#define BOARD_GAUGE_DESIGN_MAH 65U
+
 /**
  * @brief Attach a BQ27220 to the board's existing I2C master bus.
  * @param bus Shared master handle, owned by board_init.
  * @return ESP_OK if the gauge acknowledged and was registered.
  */
 esp_err_t board_gauge_init(i2c_master_bus_handle_t bus);
+
+/**
+ * @brief Check and, if needed, initialize the gauge's volatile capacity before sampling.
+ * @return ESP_OK for a matching or verified profile, ESP_ERR_NOT_SUPPORTED for
+ *         an unknown profile, or the first communication or verification error.
+ */
+esp_err_t board_gauge_configure_capacity(void);
 
 /** @brief Release the gauge without changing its configuration. */
 esp_err_t board_gauge_deinit(void);

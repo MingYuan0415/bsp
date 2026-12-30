@@ -300,7 +300,7 @@ typedef struct bsp_power_ops
     void (*set_console_sleep)(bool sleep); /**< Detach at sleep commit and reconnect on return. */
     bool has_status_led; /**< Whether a software-controlled status LED is fitted. */
     esp_err_t (*read_gauge)(bsp_gauge_metric_t metric, int32_t *value); /**< One optional gauge read. */
-    uint16_t gauge_default_mah; /**< Unmatched chip default on this board, zero if not applicable. */
+    uint16_t gauge_design_mah; /**< Expected design capacity in mAh, zero if the board has no fixed cell. */
 } bsp_power_ops_t;
 
 /** @brief Board IMU operations. */

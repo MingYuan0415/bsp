@@ -620,6 +620,14 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
         *capabilities |= BSP_CAPABILITY_STATUS_LED;
     }
     const bool gauge_ready = board_gauge_init(bus) == ESP_OK;
+    if (gauge_ready)
+    {
+        const esp_err_t capacity = board_gauge_configure_capacity();
+        if (capacity != ESP_OK)
+        {
+            LOG_W("BQ27220 capacity check failed (%d), keeping live measurements", (int)capacity);
+        }
+    }
     _magnetometer_init(&s_magnets[0], bus, 0x11U);
     _magnetometer_init(&s_magnets[1], bus, 0x12U);
     if (s_magnets[0].available || s_magnets[1].available)
@@ -631,9 +639,7 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
         .is_available = _power_available,
         .get_info = _power_info,
         .read_gauge = gauge_ready ? board_gauge_read_metric : NULL,
-        /* BQ27220 SLUUBD4A Table 3-2, default CEDV Profile 1. This is
-         * the chip's unconfigured profile, not the onboard cell. */
-        .gauge_default_mah = 3000,
+        .gauge_design_mah = BOARD_GAUGE_DESIGN_MAH,
         .power_off = _power_off,
         .diagnostics = _power_diagnostics,
         .motor_pulse = _motor_pulse,

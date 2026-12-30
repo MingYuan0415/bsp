@@ -29,6 +29,9 @@ static bool s_detached;
 static bool s_fail_start;
 static bool s_fail_create_led;
 static bool s_gauge;
+static bool s_power_registered;
+static bool s_fail_gauge_config;
+static unsigned s_gauge_config_calls;
 static struct
 {
     bool timer;
@@ -136,6 +139,7 @@ esp_err_t bsp_hal_register_imu(const bsp_imu_ops_t *ops)
 esp_err_t bsp_hal_register_power(const bsp_power_ops_t *ops)
 {
     s_power = *ops;
+    s_power_registered = true;
     return ESP_OK;
 }
 
@@ -151,6 +155,13 @@ esp_err_t board_gauge_init(i2c_master_bus_handle_t bus)
     assert(!s_gauge && bus == &s_mock_bus);
     s_gauge = !s_no_devices;
     return s_gauge ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t board_gauge_configure_capacity(void)
+{
+    assert(s_gauge && !s_power_registered);
+    ++s_gauge_config_calls;
+    return s_fail_gauge_config ? ESP_ERR_TIMEOUT : ESP_OK;
 }
 
 esp_err_t board_gauge_read(bsp_power_info_t *info)
@@ -430,14 +441,18 @@ static void _test_diagnostics(void)
     assert(!valid[0] && !valid[1]);
 }
 
-static void _test_board(bool v10, bool missing)
+static void _test_board(bool v10, bool missing, bool fail_gauge_config)
 {
     s_v10 = v10;
     s_no_devices = missing;
     s_usb = false;
+    s_power_registered = false;
+    s_fail_gauge_config = fail_gauge_config;
+    s_gauge_config_calls = 0;
     bsp_capabilities_t caps = 0;
     const board_revision_t *revision = board_revision_lookup(v10 ? 0x0100 : 0x0102);
     assert(board_sensors_init(revision, &s_mock_bus, &caps) == ESP_OK);
+    assert(s_gauge_config_calls == (missing ? 0U : 1U));
     bsp_capabilities_t expected = BSP_CAPABILITY_POWER | BSP_CAPABILITY_MOTOR;
     if (v10)
     {
@@ -458,7 +473,7 @@ static void _test_board(bool v10, bool missing)
         expected |= BSP_CAPABILITY_IMU | BSP_CAPABILITY_MAGNETOMETER;
         int32_t cycles;
         assert(s_power.read_gauge && s_power.read_gauge(BSP_GAUGE_CYCLES, &cycles) == ESP_OK && cycles == 23);
-        assert(s_power.gauge_default_mah == 3000);
+        assert(s_power.gauge_design_mah == 65);
         assert(s_power.get_info(&info) == ESP_OK && !info.is_vbus_connected);
         assert(!s_power.console_active());
         s_usb = true;
@@ -488,13 +503,16 @@ int main(void)
 {
     s_v10 = true;
     s_fail_create_led = true;
+    s_power_registered = false;
+    s_gauge_config_calls = 0;
     bsp_capabilities_t caps = 0;
     assert(board_sensors_init(board_revision_lookup(0x0100), &s_mock_bus, &caps) == ESP_ERR_NO_MEM);
+    assert(s_gauge_config_calls == 0);
     assert(board_sensors_deinit() == ESP_OK && !s_timers[0].config.callback);
     assert(!s_ledc.timer && !s_ledc.channel && !s_ledc.paused);
     s_fail_create_led = false;
-    _test_board(true, false);
-    _test_board(false, false);
-    _test_board(false, true);
+    _test_board(true, false, false);
+    _test_board(false, false, true);
+    _test_board(false, true, false);
     return 0;
 }

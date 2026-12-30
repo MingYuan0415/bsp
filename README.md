@@ -239,13 +239,25 @@ full charge, the reader confirms charge mode with GaugingStatus (0x0056).
 Its DSG bit distinguishes relaxation from charging. A failed transfer or
 invalid command echo, length or checksum invalidates the sample. An absent
 battery reports −1 percent.
-The reader preserves the factory profile and writes no configuration. The
-optional `read_gauge` returns per-word readings of remaining, full and design
+
+The [V1.0](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide_v1.0.html)
+and [V1.2](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html)
+boards declare `gauge_design_mah = 65`. Before sampling, the BSP checks the
+cell and gauge identity. For the 3000 mAh TI default and the
+[80 mAh Espressif interim profile](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/master/components/esp-mosaico-bsp/onboard/battery.c),
+it initializes the design and full capacities to 65 mAh in BQ27220 RAM
+and checks the readback. The near-full learning window is 5 mAh.
+A matching design capacity preserves the learned full capacity across
+host resets. After a gauge power loss, the next board startup checks the
+profile again. Unknown profiles keep their capacity values. The update
+leaves the discharge curve, charger and OTP untouched. See
+[TI SLUUBD4A](https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf), sections 1.1, 3 and 6.1.
+
+The optional `read_gauge` returns per-word readings of remaining, full and design
 capacity in mAh, signed average current and power, time to empty and full,
 internal chip temperature in tenths of a degree C, cycle count and health.
 A time value of 65535 means unavailable, and positive current flows into the
-battery. `gauge_default_mah = 3000` identifies the factory profile for
-consumers independently of the actual cell capacity. An enumerated USB host provides
+battery. An enumerated USB host provides
 evidence of VBUS. The gauge alone cannot distinguish a fully charged cell
 on a wall charger from an idle cell.
 
@@ -437,8 +449,10 @@ path and the transport descriptor mapping it consumes.
 
 The Mosaico fixtures cover both pin maps, unknown revisions, cache policy, rail and touch
 failures, panel visibility and brightness, AI wiring, ES8311 parameters and
-lifecycle, BMI270 and both BMM150 readouts and failures, BQ27220 transfer
-errors, CDC sequences, log retention and NAND header and NVS marker handling.
+lifecycle, BMI270 and both BMM150 readouts and failures, CDC sequences,
+log retention and NAND header and NVS marker handling. BQ27220 tests
+exercise capacity migration, delayed readback, learned capacity retention,
+host resets during setup and a timeout at each I2C transfer.
 Camera tests exercise EEPROM validation, both SCCB drivers, GPIO ownership,
 SC101IOT format preference, recovery from register and readback errors,
 short DVP frames, borrowed-frame isolation, failed starts and teardown retries.

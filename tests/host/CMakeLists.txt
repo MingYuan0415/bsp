@@ -272,6 +272,8 @@ add_mosaico_test(board_mosaico_camera_dvp_test ${MOSAICO_BOARD}/board_camera_dvp
 target_include_directories(board_mosaico_camera_dvp_test PRIVATE mosaico_fakes fakes ../../include)
 add_mosaico_test(board_mosaico_gauge_test ${MOSAICO_BOARD}/board_gauge.c)
 target_include_directories(board_mosaico_gauge_test PRIVATE fakes ../../include)
+add_mosaico_test(board_mosaico_gauge_profile_test ${MOSAICO_BOARD}/board_gauge.c)
+target_include_directories(board_mosaico_gauge_profile_test PRIVATE fakes ../../include)
 add_mosaico_test(board_mosaico_sensors_test
     mosaico_fakes/bmm150_fake.c
     mosaico_fakes/bmi270_fake.c
@@ -355,6 +357,7 @@ set(BSP_C_TEST_TARGETS
     board_mosaico_camera_descriptor_test
     board_mosaico_camera_dvp_test
     board_mosaico_camera_test
+    board_mosaico_gauge_profile_test
     board_mosaico_gauge_test
     board_mosaico_lifecycle_test
     board_mosaico_sensors_test
