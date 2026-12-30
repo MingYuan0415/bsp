@@ -78,6 +78,34 @@ typedef struct bsp_display_metrics
     uint16_t height; /**< Vertical resolution. */
 } bsp_display_metrics_t;
 
+/** @brief Optional read-only fuel gauge words, normalized by the board. */
+typedef enum
+{
+    BSP_GAUGE_REMAINING_MAH,
+    BSP_GAUGE_FULL_MAH,
+    BSP_GAUGE_AVERAGE_MA,
+    BSP_GAUGE_EMPTY_MIN,
+    BSP_GAUGE_FULL_MIN,
+    BSP_GAUGE_AVERAGE_MW,
+    BSP_GAUGE_INTERNAL_DECIC,
+    BSP_GAUGE_CYCLES,
+    BSP_GAUGE_HEALTH_PERCENT,
+    BSP_GAUGE_DESIGN_MAH,
+    BSP_GAUGE_COUNT,
+} bsp_gauge_metric_t;
+
+/** @brief Charging stage, when provided by the charger. */
+typedef enum
+{
+    BSP_CHARGE_UNKNOWN,
+    BSP_CHARGE_TRICKLE,
+    BSP_CHARGE_PRECHARGE,
+    BSP_CHARGE_CONSTANT_CURRENT,
+    BSP_CHARGE_CONSTANT_VOLTAGE,
+    BSP_CHARGE_COMPLETE,
+    BSP_CHARGE_STOPPED,
+} bsp_charge_phase_t;
+
 /** @brief Board power and charger telemetry snapshot. */
 typedef struct bsp_power_info
 {
@@ -92,6 +120,11 @@ typedef struct bsp_power_info
     uint16_t system_voltage_mv;  /**< System rail millivolts. */
     int16_t battery_current_ma;  /**< Signed battery current in mA; positive when charging. */
     bool battery_current_valid;  /**< Whether battery_current_ma was read successfully. */
+    bool battery_full;           /**< Gauge or charger explicitly reported full. */
+    bool pmu_present;            /**< PMU reports charger and supply diagnostics. */
+    bsp_charge_phase_t charge_phase; /**< Charger state, independent of net cell current. */
+    bool pmu_temperature_valid;  /**< PMU die measurement available. */
+    int16_t pmu_temperature_decic; /**< PMU die temperature in tenths of a degree C. */
 } bsp_power_info_t;
 
 /** @brief One synchronized six-axis IMU sample. */
@@ -266,6 +299,8 @@ typedef struct bsp_power_ops
     bool (*console_active)(void); /**< Optional native USB console activity probe. */
     void (*set_console_sleep)(bool sleep); /**< Detach at sleep commit and reconnect on return. */
     bool has_status_led; /**< Whether a software-controlled status LED is fitted. */
+    esp_err_t (*read_gauge)(bsp_gauge_metric_t metric, int32_t *value); /**< One optional gauge read. */
+    uint16_t gauge_default_mah; /**< Unmatched chip default on this board, zero if not applicable. */
 } bsp_power_ops_t;
 
 /** @brief Board IMU operations. */

@@ -67,6 +67,64 @@ static esp_err_t _gauge_word(uint8_t command, uint16_t *value)
     return result;
 }
 
+esp_err_t board_gauge_read_metric(bsp_gauge_metric_t metric, int32_t *value)
+{
+    /* SLUUBD4A, Table 2-1. A signed -1 is real data for both averages. */
+    static const uint8_t commands[BSP_GAUGE_COUNT] =
+    {
+        [BSP_GAUGE_REMAINING_MAH] = 0x10,
+        [BSP_GAUGE_FULL_MAH] = 0x12,
+        [BSP_GAUGE_AVERAGE_MA] = 0x14,
+        [BSP_GAUGE_EMPTY_MIN] = 0x16,
+        [BSP_GAUGE_FULL_MIN] = 0x18,
+        [BSP_GAUGE_AVERAGE_MW] = 0x24,
+        [BSP_GAUGE_INTERNAL_DECIC] = 0x28,
+        [BSP_GAUGE_CYCLES] = 0x2a,
+        [BSP_GAUGE_HEALTH_PERCENT] = 0x2e,
+        [BSP_GAUGE_DESIGN_MAH] = 0x3c,
+    };
+    if ((unsigned)metric >= BSP_GAUGE_COUNT || !value)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_gauge)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+    uint16_t word;
+    const esp_err_t result = _gauge_word(commands[metric], &word);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    int32_t reading = word;
+    switch (metric)
+    {
+    case BSP_GAUGE_AVERAGE_MA:
+    case BSP_GAUGE_AVERAGE_MW:
+        reading = (int16_t)word;
+        break;
+    case BSP_GAUGE_INTERNAL_DECIC:
+        if (word < 2232 || word > 4231)
+        {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        reading = word - (word >= 2732 ? 2731 : 2732);
+        break;
+    case BSP_GAUGE_CYCLES:
+        break;
+    default:
+        if (word == UINT16_MAX || (metric == BSP_GAUGE_HEALTH_PERCENT && word > 100) ||
+                (!word && (metric == BSP_GAUGE_FULL_MAH || metric == BSP_GAUGE_DESIGN_MAH)))
+        {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        break;
+    }
+    *value = reading;
+    return ESP_OK;
+}
+
 /* BatteryStatus.DSG clears in relaxation too. GaugingStatus.DSG stays
  * set until the gauge enters charge mode (TI SLUUBD4A, sections 1.1.11 and
  * 2.2.18). Only the read-only subcommand is sent, with no data payload. */
@@ -147,6 +205,7 @@ esp_err_t board_gauge_read(bsp_power_info_t *info)
     }
     info->battery_voltage_mv = mv;
     info->battery_percent = (int8_t)soc;
+    info->battery_full = (status & BQ_FC) && !(status & BQ_DSG);
     info->is_charging = charging;
     info->is_discharging = (status & BQ_DSG) && (int16_t)current < 0;
     info->battery_current_ma = (int16_t)current;

@@ -239,7 +239,13 @@ full charge, the reader confirms charge mode with GaugingStatus (0x0056).
 Its DSG bit distinguishes relaxation from charging. A failed transfer or
 invalid command echo, length or checksum invalidates the sample. An absent
 battery reports −1 percent.
-The reader preserves the factory profile. An enumerated USB host provides
+The reader preserves the factory profile and writes no configuration. The
+optional `read_gauge` returns per-word readings of remaining, full and design
+capacity in mAh, signed average current and power, time to empty and full,
+internal chip temperature in tenths of a degree C, cycle count and health.
+A time value of 65535 means unavailable, and positive current flows into the
+battery. `gauge_default_mah = 3000` identifies the factory profile for
+consumers independently of the actual cell capacity. An enumerated USB host provides
 evidence of VBUS. The gauge alone cannot distinguish a fully charged cell
 on a wall charger from an idle cell.
 
@@ -286,6 +292,8 @@ an alarm. STOP, OS, test mode, 12-hour mode and invalid dates prevent arming
 without changing the alarm. Status, disable and clear remain available.
 
 AXP2101 telemetry uses two reads plus a percentage read when applicable.
+When available, telemetry exposes charge phase, full state, PMU die
+temperature and system and VBUS rail voltages.
 IRQ polling locks the device across the snapshot and write-one-to-clear
 acknowledgement. Unconfirmed events remain pending for the next poll.
 

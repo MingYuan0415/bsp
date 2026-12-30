@@ -630,6 +630,10 @@ esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_ha
     {
         .is_available = _power_available,
         .get_info = _power_info,
+        .read_gauge = gauge_ready ? board_gauge_read_metric : NULL,
+        /* BQ27220 SLUUBD4A Table 3-2, default CEDV Profile 1. This is
+         * the chip's unconfigured profile, not the onboard cell. */
+        .gauge_default_mah = 3000,
         .power_off = _power_off,
         .diagnostics = _power_diagnostics,
         .motor_pulse = _motor_pulse,

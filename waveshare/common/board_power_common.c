@@ -7,12 +7,48 @@
 #define DBG_TAG "board_power"
 #include "board_power.h"
 
+#include <math.h>
+
 #include "esp_err.h"
 #include "mt_axp2101.h"
 #include "mt_log.h"
 
 static mt_axp2101_t         *s_pmu      = NULL;
 static bool                  s_profile_applied = false;
+
+static bsp_charge_phase_t _board_power_charge_phase(mt_axp2101_charger_status_t status)
+{
+    switch (status)
+    {
+    case MT_AXP2101_CHARGER_TRI_STATE:
+        return BSP_CHARGE_TRICKLE;
+    case MT_AXP2101_CHARGER_PRE_STATE:
+        return BSP_CHARGE_PRECHARGE;
+    case MT_AXP2101_CHARGER_CC_STATE:
+        return BSP_CHARGE_CONSTANT_CURRENT;
+    case MT_AXP2101_CHARGER_CV_STATE:
+        return BSP_CHARGE_CONSTANT_VOLTAGE;
+    case MT_AXP2101_CHARGER_DONE_STATE:
+        return BSP_CHARGE_COMPLETE;
+    case MT_AXP2101_CHARGER_STOP_STATE:
+        return BSP_CHARGE_STOPPED;
+    default:
+        return BSP_CHARGE_UNKNOWN;
+    }
+}
+
+static bool _board_power_temperature_decic(float temperature_c, int16_t *decic)
+{
+    *decic = 0;
+    if (!isfinite(temperature_c) || temperature_c < -50.0f || temperature_c > 150.0f)
+    {
+        return false;
+    }
+
+    float scaled = temperature_c * 10.0f;
+    *decic = (int16_t)(scaled >= 0.0f ? scaled + 0.5f : scaled - 0.5f);
+    return true;
+}
 
 bool board_power_is_available(void)
 {
@@ -54,6 +90,12 @@ esp_err_t board_power_get_info(bsp_power_info_t *info)
     info->system_voltage_mv  = axp_info.system_voltage_mv;
     info->battery_current_ma = 0;
     info->battery_current_valid = false;
+    info->pmu_present = true;
+    info->charge_phase = _board_power_charge_phase(axp_info.charger_status);
+    info->battery_full = axp_info.battery_percent >= 0 && !axp_info.is_discharging &&
+                         (axp_info.charger_status == MT_AXP2101_CHARGER_DONE_STATE);
+    info->pmu_temperature_valid = _board_power_temperature_decic(axp_info.chip_temperature_c,
+        &info->pmu_temperature_decic);
 
     return result;
 }

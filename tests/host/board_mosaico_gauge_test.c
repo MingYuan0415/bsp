@@ -21,6 +21,11 @@ static uint16_t s_gauging;
 static bool s_bad_echo;
 static bool s_bad_len;
 static bool s_bad_sum;
+static bool s_metric_mode;
+static uint8_t s_metric_cmd;
+static uint16_t s_metric_reply;
+static unsigned s_metric_reads;
+static bool s_metric_timeout;
 
 void vTaskDelay(TickType_t ticks)
 {
@@ -69,6 +74,19 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
                                       uint8_t *in, size_t in_size, int timeout_ms)
 {
     assert(s_device && device == &s_device && timeout_ms > 0);
+    if (s_metric_mode)
+    {
+        assert(out_size == 1 && in_size == 2 && out[0] == s_metric_cmd && s_writes == 0);
+        ++s_metric_reads;
+        if (s_metric_timeout)
+        {
+            s_metric_timeout = false;
+            return ESP_ERR_TIMEOUT;
+        }
+        in[0] = (uint8_t)s_metric_reply;
+        in[1] = (uint8_t)(s_metric_reply >> 8);
+        return ESP_OK;
+    }
     if (in_size == 36)
     {
         assert(out_size == 1 && out[0] == 0x3e && s_writes == 1 && s_delays == 1);
@@ -133,8 +151,25 @@ static bsp_power_info_t _sample(uint16_t status, uint16_t mv, uint16_t soc,
     return info;
 }
 
+static void _metric_case(bsp_gauge_metric_t metric, uint8_t cmd, uint16_t word,
+                         esp_err_t expected, int32_t expected_value)
+{
+    int32_t value = 123456789;
+    s_metric_cmd = cmd;
+    s_metric_reply = word;
+    s_metric_reads = 0;
+    s_writes = 0;
+    s_metric_timeout = false;
+    assert(board_gauge_read_metric(metric, &value) == expected);
+    assert(s_metric_reads == 1 && s_writes == 0);
+    assert(value == (expected == ESP_OK ? expected_value : 123456789));
+}
+
 int main(void)
 {
+    int32_t detached_value = 77;
+    assert(board_gauge_read_metric(BSP_GAUGE_CYCLES, &detached_value) == ESP_ERR_NOT_FOUND);
+    assert(detached_value == 77 && s_metric_reads == 0);
     assert(board_gauge_read(NULL) == ESP_ERR_INVALID_ARG);
     _sample(8, 4100, 93, 77, ESP_ERR_NOT_FOUND);
     s_probe = ESP_ERR_NOT_FOUND;
@@ -153,7 +188,7 @@ int main(void)
     info = _sample(0x0009, 3278, 0, -129, ESP_OK);
     assert(!info.is_charging && info.is_discharging);
     info = _sample(0x0208, 4200, 100, 12, ESP_OK);
-    assert(!info.is_charging && !info.is_discharging);
+    assert(!info.is_charging && !info.is_discharging && info.battery_full);
     _sample(8, 0, 0, 0, ESP_ERR_INVALID_RESPONSE);
     _sample(8, UINT16_MAX, 0, 0, ESP_ERR_INVALID_RESPONSE);
     _sample(8, 3750, 101, 0, ESP_ERR_INVALID_RESPONSE);
@@ -211,11 +246,73 @@ int main(void)
     s_bad_sum = false;
     bsp_power_info_t recovered = _sample(8, 3800, 45, 7, ESP_OK);
     assert(recovered.is_charging && !recovered.is_discharging);
+
+    s_metric_mode = true;
+    static const struct
+    {
+        bsp_gauge_metric_t metric;
+        uint8_t cmd;
+        uint16_t word;
+        esp_err_t err;
+        int32_t expected;
+    } metric_cases[] =
+    {
+        {BSP_GAUGE_REMAINING_MAH, 0x10, 0, ESP_OK, 0},
+        {BSP_GAUGE_REMAINING_MAH, 0x10, 65534, ESP_OK, 65534},
+        {BSP_GAUGE_REMAINING_MAH, 0x10, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_FULL_MAH, 0x12, 5000, ESP_OK, 5000},
+        {BSP_GAUGE_FULL_MAH, 0x12, 0, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_FULL_MAH, 0x12, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_AVERAGE_MA, 0x14, (uint16_t) -1, ESP_OK, -1},
+        {BSP_GAUGE_AVERAGE_MA, 0x14, 0, ESP_OK, 0},
+        {BSP_GAUGE_AVERAGE_MA, 0x14, 0xffff, ESP_OK, -1},
+        {BSP_GAUGE_EMPTY_MIN, 0x16, 0, ESP_OK, 0},
+        {BSP_GAUGE_EMPTY_MIN, 0x16, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_FULL_MIN, 0x18, 120, ESP_OK, 120},
+        {BSP_GAUGE_FULL_MIN, 0x18, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_AVERAGE_MW, 0x24, (uint16_t) -1, ESP_OK, -1},
+        {BSP_GAUGE_AVERAGE_MW, 0x24, (uint16_t) -3000, ESP_OK, -3000},
+        {BSP_GAUGE_INTERNAL_DECIC, 0x28, 2982, ESP_OK, 251},
+        {BSP_GAUGE_INTERNAL_DECIC, 0x28, 2700, ESP_OK, -32},
+        {BSP_GAUGE_INTERNAL_DECIC, 0x28, 0, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_INTERNAL_DECIC, 0x28, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_CYCLES, 0x2a, 0xffff, ESP_OK, 65535},
+        {BSP_GAUGE_HEALTH_PERCENT, 0x2e, 0, ESP_OK, 0},
+        {BSP_GAUGE_HEALTH_PERCENT, 0x2e, 100, ESP_OK, 100},
+        {BSP_GAUGE_HEALTH_PERCENT, 0x2e, 101, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_DESIGN_MAH, 0x3c, 4500, ESP_OK, 4500},
+        {BSP_GAUGE_DESIGN_MAH, 0x3c, 0, ESP_ERR_INVALID_RESPONSE, 0},
+        {BSP_GAUGE_DESIGN_MAH, 0x3c, 0xffff, ESP_ERR_INVALID_RESPONSE, 0},
+    };
+    for (unsigned i = 0; i < sizeof(metric_cases) / sizeof(metric_cases[0]); ++i)
+    {
+        _metric_case(metric_cases[i].metric, metric_cases[i].cmd, metric_cases[i].word,
+                     metric_cases[i].err, metric_cases[i].expected);
+    }
+    int32_t value = 42;
+    s_metric_cmd = 0x10;
+    s_metric_reply = 321;
+    s_metric_reads = 0;
+    s_metric_timeout = true;
+    assert(board_gauge_read_metric(BSP_GAUGE_REMAINING_MAH, &value) == ESP_ERR_TIMEOUT);
+    assert(value == 42 && s_metric_reads == 1);
+    assert(board_gauge_read_metric(BSP_GAUGE_REMAINING_MAH, &value) == ESP_OK);
+    assert(value == 321 && s_metric_reads == 2 && s_writes == 0);
+
+    s_metric_reads = 0;
+    assert(board_gauge_read_metric(BSP_GAUGE_REMAINING_MAH, NULL) == ESP_ERR_INVALID_ARG);
+    assert(board_gauge_read_metric(BSP_GAUGE_COUNT, &value) == ESP_ERR_INVALID_ARG);
+    assert(board_gauge_read_metric((bsp_gauge_metric_t) -1, &value) == ESP_ERR_INVALID_ARG);
+    assert(s_metric_reads == 0 && value == 321);
+    s_metric_mode = false;
+
     s_remove = ESP_FAIL;
     assert(board_gauge_deinit() == ESP_FAIL && s_device);
     s_remove = ESP_OK;
     assert(board_gauge_deinit() == ESP_OK && !s_device);
     assert(board_gauge_deinit() == ESP_OK);
     _sample(8, 3800, 45, 32, ESP_ERR_NOT_FOUND);
+    assert(board_gauge_read_metric(BSP_GAUGE_CYCLES, &value) == ESP_ERR_NOT_FOUND);
+    assert(value == 321);
     return 0;
 }

@@ -162,6 +162,13 @@ esp_err_t board_gauge_read(bsp_power_info_t *info)
     return s_gauge ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+esp_err_t board_gauge_read_metric(bsp_gauge_metric_t metric, int32_t *value)
+{
+    assert(s_gauge && metric == BSP_GAUGE_CYCLES);
+    *value = 23;
+    return ESP_OK;
+}
+
 esp_err_t board_gauge_deinit(void)
 {
     s_gauge = false;
@@ -443,11 +450,15 @@ static void _test_board(bool v10, bool missing)
     bsp_power_info_t info;
     if (missing)
     {
+        assert(s_power.read_gauge == NULL);
         assert(s_power.get_info(&info) == ESP_ERR_NOT_FOUND && info.battery_percent == -1);
     }
     else
     {
         expected |= BSP_CAPABILITY_IMU | BSP_CAPABILITY_MAGNETOMETER;
+        int32_t cycles;
+        assert(s_power.read_gauge && s_power.read_gauge(BSP_GAUGE_CYCLES, &cycles) == ESP_OK && cycles == 23);
+        assert(s_power.gauge_default_mah == 3000);
         assert(s_power.get_info(&info) == ESP_OK && !info.is_vbus_connected);
         assert(!s_power.console_active());
         s_usb = true;

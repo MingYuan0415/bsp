@@ -25,6 +25,15 @@ esp_err_t board_gauge_deinit(void);
  */
 esp_err_t board_gauge_read(bsp_power_info_t *info);
 
+/**
+ * @brief Read one BQ27220 standard data command with no configuration writes.
+ * @param metric Requested reading, units as named.
+ * @param value Updated only on success.
+ * @return ESP_OK on success, ESP_ERR_INVALID_RESPONSE for unavailable values,
+ *         or an argument, missing gauge or bus error.
+ */
+esp_err_t board_gauge_read_metric(bsp_gauge_metric_t metric, int32_t *value);
+
 #ifdef __cplusplus
 }
 #endif

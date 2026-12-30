@@ -290,6 +290,31 @@ static void _test_board_power_long_press_fallback(void)
     bsp_power_info_t info = {};
     s_fail_write = 0;
     assert(board_power_get_info(&info) == ESP_OK);
+    assert(!info.pmu_temperature_valid && !info.battery_full);
+
+    const bsp_charge_phase_t phases[] =
+    {
+        BSP_CHARGE_TRICKLE, BSP_CHARGE_PRECHARGE, BSP_CHARGE_CONSTANT_CURRENT,
+        BSP_CHARGE_CONSTANT_VOLTAGE, BSP_CHARGE_COMPLETE, BSP_CHARGE_STOPPED,
+        BSP_CHARGE_UNKNOWN, BSP_CHARGE_UNKNOWN
+    };
+    s_registers[XPOWERS_AXP2101_STATUS1] = 0x28;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST8] = 7274U >> 8;
+    s_registers[XPOWERS_AXP2101_ADC_DATA_RELUST9] = 7274U & 0xffU;
+    for (unsigned raw = 0; raw < 8; ++raw)
+    {
+        s_registers[XPOWERS_AXP2101_STATUS2] = raw;
+        assert(board_power_get_info(&info) == ESP_OK);
+        assert(info.charge_phase == phases[raw]);
+        assert(info.battery_full == (raw == 4U));
+        assert(info.pmu_temperature_valid && info.pmu_temperature_decic == 220);
+        assert(!info.battery_current_valid);
+    }
+    s_registers[XPOWERS_AXP2101_STATUS2] = 0x44;
+    assert(board_power_get_info(&info) == ESP_OK && info.is_discharging && !info.battery_full);
+    s_registers[XPOWERS_AXP2101_STATUS2] = 4;
+    s_registers[XPOWERS_AXP2101_STATUS1] = 0x20;
+    assert(board_power_get_info(&info) == ESP_OK && !info.battery_full);
 
     s_registers[XPOWERS_AXP2101_COMMON_CONFIG] = 0x40U;
     assert(board_power_off() == ESP_OK);
