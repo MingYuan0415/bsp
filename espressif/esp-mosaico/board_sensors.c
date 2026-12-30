@@ -542,8 +542,18 @@ static esp_err_t _magnetometer_sleep(board_magnetometer_t *mag)
     return ESP_OK;
 }
 
-static void _power_diagnostics(bool active, bool motor, bool led,
-                               float field_ut[2][3], bool valid[2])
+/* The signed 13-bit X/Y and 15-bit Z minimum codes all occupy bit 15
+ * alone when left-aligned. Low flags are not part of the measurement.
+ * Compensation would turn these sentinels into legitimate-looking zeros. */
+static bool _magnetometer_overflow(const uint8_t raw[BMM150_LEN_XYZR_DATA])
+{
+    return (raw[1] == 0x80U && !(raw[0] & BMM150_DATA_X_MSK)) ||
+           (raw[3] == 0x80U && !(raw[2] & BMM150_DATA_Y_MSK)) ||
+           (raw[5] == 0x80U && !(raw[4] & BMM150_DATA_Z_MSK));
+}
+
+static uint8_t _power_diagnostics(bool active, bool motor, bool led,
+                                  float field_ut[2][3], bool valid[2])
 {
     /* One worker iteration can carry both requests. Let each pulse expire
      * independently, including when another request arrives meanwhile. */
@@ -556,6 +566,7 @@ static void _power_diagnostics(bool active, bool motor, bool led,
         (void)_motor_pulse(0, 0);
     }
     _output_test(&s_led, active, led);
+    uint8_t overflow_mask = 0;
     for (unsigned i = 0; i < 2; ++i)
     {
         board_magnetometer_t *mag = &s_magnets[i];
@@ -582,12 +593,25 @@ static void _power_diagnostics(bool active, bool motor, bool led,
          * a stopped converter cannot keep publishing an old bearing. */
         uint8_t status = 0;
         if (bmm150_get_regs(BMM150_REG_DATA_READY_STATUS, &status, 1, &mag->device) != BMM150_OK ||
-                !(status & BMM150_DRDY_STATUS_MSK))
+                mag->device.intf_rslt != BMM150_INTF_RET_SUCCESS || !(status & BMM150_DRDY_STATUS_MSK))
         {
             continue;
         }
+        /* The pinned get_regs stores bus failure in intf_rslt. Validate and
+         * compensate the same burst so a new conversion cannot race the check. */
+        uint8_t raw[BMM150_LEN_XYZR_DATA];
+        if (bmm150_get_regs(BMM150_REG_DATA_X_LSB, raw, sizeof(raw), &mag->device) != BMM150_OK ||
+                mag->device.intf_rslt != BMM150_INTF_RET_SUCCESS)
+        {
+            continue;
+        }
+        if (_magnetometer_overflow(raw))
+        {
+            overflow_mask |= 1U << i;
+            continue;
+        }
         struct bmm150_mag_data data;
-        if (bmm150_read_mag_data(&data, &mag->device) == BMM150_OK &&
+        if (bmm150_aux_mag_data(raw, &data, &mag->device) == BMM150_OK &&
                 fabsf(data.x) <= 1300.0f && fabsf(data.y) <= 1300.0f &&
                 fabsf(data.z) <= 2500.0f &&
                 (data.x != 0.0f || data.y != 0.0f || data.z != 0.0f))
@@ -598,6 +622,7 @@ static void _power_diagnostics(bool active, bool motor, bool led,
             valid[i] = true;
         }
     }
+    return overflow_mask;
 }
 
 esp_err_t board_sensors_init(const board_revision_t *revision, i2c_master_bus_handle_t bus,

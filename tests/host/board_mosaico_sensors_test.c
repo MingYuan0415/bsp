@@ -342,6 +342,17 @@ static void _test_motor(void)
     assert(s_ledc.duty == 0 && s_ledc.stopped && !s_timers[0].delay_us);
 }
 
+static void _magnet_raw_axes(unsigned index, uint8_t x_lsb, uint8_t x_msb,
+                             uint8_t y_lsb, uint8_t y_msb,
+                             uint8_t z_lsb, uint8_t z_msb)
+{
+    const uint8_t raw[8] =
+    {
+        x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb, 0, 0
+    };
+    mosaico_magnet_raw(index, raw);
+}
+
 static void _test_diagnostics(void)
 {
     float fields[2][3] = {0};
@@ -434,6 +445,86 @@ static void _test_diagnostics(void)
     mosaico_magnet_sample(1, 0, 0, -2501, false);
     s_power.diagnostics(true, false, false, fields, valid);
     assert(!valid[0] && !valid[1]);
+
+    const uint8_t zero_raw[8] = {0};
+    mosaico_magnet_sample(0, -45, 0, 12, false);
+    mosaico_magnet_sample(1, 22, 9, -6, false);
+    mosaico_magnet_raw(0, zero_raw);
+    mosaico_magnet_raw(1, zero_raw);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+    assert(fields[0][0] == -45 && fields[0][1] == 0 && fields[0][2] == 12);
+    assert(fields[1][0] == 22 && fields[1][1] == 9 && fields[1][2] == -6);
+
+    for (unsigned axis = 0; axis < 3; ++axis)
+    {
+        uint8_t raw[8] = {0};
+        raw[axis * 2] = 0x01;
+        raw[axis * 2 + 1] = 0x80;
+        mosaico_magnet_raw(0, raw);
+        mosaico_magnet_raw(1, zero_raw);
+        assert(s_power.diagnostics(true, false, false, fields, valid) == 0x01);
+        assert(!valid[0] && valid[1]);
+        assert(fields[1][0] == 22 && fields[1][1] == 9 && fields[1][2] == -6);
+        mosaico_magnet_raw(0, zero_raw);
+        mosaico_magnet_raw(1, raw);
+        assert(s_power.diagnostics(true, false, false, fields, valid) == 0x02);
+        assert(valid[0] && !valid[1]);
+        assert(fields[0][0] == -45 && fields[0][1] == 0 && fields[0][2] == 12);
+    }
+
+    _magnet_raw_axes(0, 0x07, 0x80, 0x07, 0x80, 0x01, 0x80);
+    mosaico_magnet_raw(1, zero_raw);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x01);
+    assert(!valid[0] && valid[1]);
+
+    _magnet_raw_axes(0, 0x01, 0x80, 0, 0, 0, 0);
+    _magnet_raw_axes(1, 0, 0, 0, 0, 0x01, 0x80);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x03);
+    assert(!valid[0] && !valid[1]);
+
+    mosaico_magnet_raw(0, zero_raw);
+    mosaico_magnet_raw(1, zero_raw);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+    assert(fields[0][0] == -45 && fields[0][1] == 0 && fields[0][2] == 12);
+    assert(fields[1][0] == 22 && fields[1][1] == 9 && fields[1][2] == -6);
+
+    _magnet_raw_axes(0, 0x07, 0, 0x07, 0, 0x01, 0);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+
+    _magnet_raw_axes(0, 0x08, 0x80, 0x08, 0x80, 0x02, 0x80);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+
+    _magnet_raw_axes(0, 0xF8, 0x7F, 0xF8, 0x7F, 0xFE, 0x7F);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+
+    _magnet_raw_axes(0, 0x01, 0x80, 0, 0, 0, 0);
+    mosaico_magnet_ready(0, false);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(!valid[0] && valid[1]);
+    mosaico_magnet_ready(0, true);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x01);
+    assert(!valid[0] && valid[1]);
+    mosaico_magnet_raw(0, zero_raw);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+
+    mosaico_magnet_fail_burst(0);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(!valid[0] && valid[1]);
+    assert(fields[1][0] == 22 && fields[1][1] == 9 && fields[1][2] == -6);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
+    assert(fields[0][0] == -45 && fields[0][1] == 0 && fields[0][2] == 12);
+    mosaico_magnet_fail_burst(1);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && !valid[1]);
+    assert(s_power.diagnostics(true, false, false, fields, valid) == 0x00);
+    assert(valid[0] && valid[1]);
 
     mosaico_magnet_fail_sleep(0);
     s_power.diagnostics(false, true, true, fields, valid);

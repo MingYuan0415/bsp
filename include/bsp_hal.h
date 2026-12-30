@@ -302,8 +302,9 @@ typedef struct bsp_power_ops
     esp_err_t (*get_info)(bsp_power_info_t *info); /**< Read telemetry. */
     esp_err_t (*poll_irq)(uint32_t *status); /**< Optional latched PMU IRQ poll. */
     esp_err_t (*power_off)(void); /**< Optional; request a PMU shutdown while I2C is live. */
-    /** Optional worker-only diagnostic sample and momentary output requests. */
-    void (*diagnostics)(bool active, bool motor, bool led, float field_ut[2][3], bool valid[2]);
+    /** Worker-only sampling and output requests. Return bit i for raw magnetic
+     * overflow on sensor i and leave its valid flag clear. */
+    uint8_t (*diagnostics)(bool active, bool motor, bool led, float field_ut[2][3], bool valid[2]);
     /** Start a bounded motor pulse (1..100%, 1..180 ms) or cancel with (0, 0). */
     esp_err_t (*motor_pulse)(uint8_t duty_percent, uint16_t duration_ms);
     bool (*console_active)(void); /**< Optional native USB console activity probe. */

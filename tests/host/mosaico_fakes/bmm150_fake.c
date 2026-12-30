@@ -1,17 +1,19 @@
 #include <assert.h>
+#include <string.h>
 #include "bmm150_common.h"
 #include "mosaico_motion.h"
 
 typedef struct
 {
-    bool attached, normal, preset, error, ready, fail_sleep;
+    bool attached, normal, preset, error, ready, fail_sleep, fail_burst;
     uint8_t data_rate;
     struct bmm150_mag_data sample;
+    uint8_t raw[BMM150_LEN_XYZR_DATA];
 } bmm150_fake_t;
 
 static bmm150_fake_t s_bmm150[2];
 
-static bmm150_fake_t *_bmm150_slot(struct bmm150_dev *dev)
+static bmm150_fake_t *_bmm150_slot(const struct bmm150_dev *dev)
 {
     assert(dev != NULL && dev->intf_ptr != NULL);
     bmm150_fake_t *slot = dev->intf_ptr;
@@ -26,11 +28,13 @@ esp_err_t bmm150_interface_init_from_master_bus(struct bmm150_dev *dev, i2c_mast
     assert((address == 0x11 || address == 0x12) && clock == 400000);
     unsigned index = address - 0x11;
     assert(!s_bmm150[index].attached);
-    s_bmm150[index].attached = true;
-    s_bmm150[index].ready = true;
-    s_bmm150[index].normal = s_bmm150[index].preset = false;
-    s_bmm150[index].data_rate = 0;
+    s_bmm150[index] = (bmm150_fake_t)
+    {
+        .attached = true,
+        .ready = true,
+    };
     dev->intf_ptr = &s_bmm150[index];
+    dev->intf_rslt = BMM150_INTF_RET_SUCCESS;
     return ESP_OK;
 }
 
@@ -43,6 +47,7 @@ esp_err_t bmm150_interface_deinit_device(struct bmm150_dev *dev)
         0
     };
     dev->intf_ptr = NULL;
+    dev->intf_rslt = BMM150_INTF_RET_SUCCESS;
     return ESP_OK;
 }
 
@@ -51,6 +56,7 @@ int8_t bmm150_init(struct bmm150_dev *dev)
     bmm150_fake_t *slot = _bmm150_slot(dev);
     slot->normal = slot->preset = false;
     slot->data_rate = 0;
+    dev->intf_rslt = BMM150_INTF_RET_SUCCESS;
     return BMM150_OK;
 }
 
@@ -94,11 +100,12 @@ int8_t bmm150_set_sensor_settings(uint16_t desired_settings, const struct bmm150
     return BMM150_OK;
 }
 
-int8_t bmm150_read_mag_data(struct bmm150_mag_data *data, struct bmm150_dev *dev)
+int8_t bmm150_aux_mag_data(uint8_t *raw, struct bmm150_mag_data *data, const struct bmm150_dev *dev)
 {
-    assert(data != NULL);
+    assert(raw != NULL && data != NULL);
     bmm150_fake_t *slot = _bmm150_slot(dev);
     assert(slot->normal);
+    assert(memcmp(raw, slot->raw, sizeof(slot->raw)) == 0);
     *data = slot->sample;
     return slot->error ? -1 : BMM150_OK;
 }
@@ -113,11 +120,33 @@ void mosaico_magnet_sample(unsigned index, float x, float y, float z, bool error
     s_bmm150[index].error = error;
 }
 
+void mosaico_magnet_raw(unsigned index, const uint8_t raw[8])
+{
+    assert(index < 2 && raw != NULL);
+    memcpy(s_bmm150[index].raw, raw, BMM150_LEN_XYZR_DATA);
+}
+
 int8_t bmm150_get_regs(uint8_t reg_addr, uint8_t *reg_data, uint32_t len, struct bmm150_dev *dev)
 {
-    assert(reg_data != NULL && reg_addr == BMM150_REG_DATA_READY_STATUS && len == 1);
+    assert(reg_data != NULL);
     bmm150_fake_t *slot = _bmm150_slot(dev);
-    *reg_data = slot->ready ? BMM150_DRDY_STATUS_MSK : 0;
+    if (reg_addr == BMM150_REG_DATA_READY_STATUS)
+    {
+        assert(len == 1);
+        *reg_data = slot->ready ? BMM150_DRDY_STATUS_MSK : 0;
+        dev->intf_rslt = BMM150_INTF_RET_SUCCESS;
+        return BMM150_OK;
+    }
+    assert(reg_addr == BMM150_REG_DATA_X_LSB && len == BMM150_LEN_XYZR_DATA);
+    if (slot->fail_burst)
+    {
+        slot->fail_burst = false;
+        memset(reg_data, 0, len);
+        dev->intf_rslt = -1;
+        return BMM150_OK;
+    }
+    memcpy(reg_data, slot->raw, BMM150_LEN_XYZR_DATA);
+    dev->intf_rslt = BMM150_INTF_RET_SUCCESS;
     return BMM150_OK;
 }
 
@@ -131,6 +160,12 @@ void mosaico_magnet_fail_sleep(unsigned index)
 {
     assert(index < 2);
     s_bmm150[index].fail_sleep = true;
+}
+
+void mosaico_magnet_fail_burst(unsigned index)
+{
+    assert(index < 2);
+    s_bmm150[index].fail_burst = true;
 }
 
 void mosaico_magnet_assert_running(unsigned mask)

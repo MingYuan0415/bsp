@@ -138,7 +138,7 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 | AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。抬腕唤醒模式下关闭陀螺仪，加速度计以 50 Hz 运行。 | `bsp_hal_get_imu()` |
-| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达与 V1.0 的 GPIO3 状态灯支持定时自检。 | `bsp_power_ops_t.diagnostics` |
+| 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。驱动先检查原始溢出码，再补偿同一次读取的数据，返回值的对应位标记溢出的传感器。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达与 V1.0 的 GPIO3 状态灯支持定时自检。 | `bsp_power_ops_t.diagnostics` |
 | 马达 | GPIO8 使用 5 kHz、10 位 LEDC PWM，脉冲时长为 1–180 ms，由独立定时器截止。传入 0/0 取消脉冲。 | `bsp_power_ops_t.motor_pulse` |
 | ES8311 | `0x19`，I2S MCLK54/BCLK37/LRCK49/DOUT52/DIN40，功放 GPIO45 | `bsp_hal_get_audio()` |
 | SPI NAND | SPI2 QIO 40 MHz，CLK20，CS23，IO0–3 对应 GPIO21/22/25/24。将 `board_nand.c` 的 `BOARD_NAND_CLOCK_HZ` 设为 20000000 可切回 20 MHz。 | `bsp_hal_get_media()` |
