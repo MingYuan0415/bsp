@@ -87,11 +87,6 @@ void cache_ll_preload_set_strategy(uint32_t level, cache_type_t type,
     s_state.cache_configured = true;
 }
 
-void vTaskDelay(TickType_t ticks)
-{
-    assert(ticks > 0);
-}
-
 int gpio_set_level(gpio_num_t pin, unsigned level)
 {
     assert(pin == 57 || pin == 60 || (pin == 56 && s_state.version == 0x0100));
@@ -111,7 +106,15 @@ int gpio_config(const gpio_config_t *config)
     {
         if (config->pin_bit_mask & (1ULL << pin))
         {
-            assert(s_state.writes[pin] > 0);
+            if (pin == GPIO_NUM_43)
+            {
+                assert(config->mode == GPIO_MODE_INPUT &&
+                       config->intr_type == GPIO_INTR_NEGEDGE);
+            }
+            else
+            {
+                assert(s_state.writes[pin] > 0);
+            }
             s_state.modes[pin] = config->mode;
         }
     }

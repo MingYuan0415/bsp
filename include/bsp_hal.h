@@ -34,6 +34,7 @@ typedef struct bsp_display_transport
     uint8_t bits_per_pixel;            /**< Physical panel color depth. */
     uint8_t x_alignment;               /**< Horizontal flush granularity in pixels. Zero means one. */
     bool psram_dma_direct;             /**< Whether panel DMA reads PSRAM directly. */
+    uint8_t y_alignment;               /**< Vertical flush granularity in pixels. Zero means one. */
 } bsp_display_transport_t;
 
 /** @brief Physical tearing-effect synchronization parameters. */
@@ -42,6 +43,15 @@ typedef struct bsp_display_te_config
     bool enabled;  /**< Whether synchronization is active. */
     int gpio_num;  /**< ESP GPIO carrying the panel TE signal. */
     int intr_type; /**< GPIO interrupt type for the TE edge. */
+    /**
+     * @brief Optionally synchronize a packed partial write with panel scanout.
+     * @param width is the number of pixels per transmitted row.
+     * @param y_start is the first row.
+     * @param y_end is the exclusive last row.
+     * @note Called by the UI worker immediately before submission. With TE
+     *       enabled, NULL selects the adapter's full-frame TE implementation.
+     */
+    void (*wait_for_window)(uint16_t width, uint16_t y_start, uint16_t y_end);
 } bsp_display_te_config_t;
 
 /** @brief LCD, touch, and synchronization data exported to the UI adapter. */

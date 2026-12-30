@@ -106,10 +106,15 @@ backend is fixed at 320 x 480 RGB565, 80 MHz 4-wire SPI, a 20-line transfer requ
 20-line HAL DMA bound, queue depth 2, and PSRAM Direct DMA and TE disabled; 80 MHz is the
 vendor reference clock and must be verified on hardware before enabling PSRAM
 Direct DMA. The [Mosaico display profile](espressif/esp-mosaico/board_display_profile.h)
-fixes 480 x 480 RGB565, 40 MHz QSPI, 4 data lines, a 30-line transfer request
-and DMA limit, queue depth 5 and 4-pixel horizontal flush alignment. PSRAM
-direct DMA is enabled. Partial refresh is the default. Enabling `BOARD_LCD_TE_SYNC`
-sends `0x35` and supplies GPIO43 to the display adapter.
+fixes 480 x 480 RGB565, 48 MHz 4-line QSPI, a 30-line transfer request and DMA
+limit, queue depth 15 and 4-pixel horizontal and 2-pixel vertical flush
+alignment. Partial refresh uses direct DMA from PSRAM. With `BOARD_LCD_TE_SYNC`
+enabled by default, the board sends TEON (`0x35`, parameter 0) and uses GPIO43
+falling edges and estimated transfer time to schedule writes between scans.
+At startup and after resume, redraws bypass the wait while the panel is hidden.
+The first two valid edges establish the scan period for visible updates.
+If the signal stops, updates continue after a bounded wait. Once the period
+is known, the next edge restores synchronization.
 
 Line counts describe the requested SPI transfer size and the HAL contract.
 IDF 6.1 rounds the bus transaction limit to DMA descriptor boundaries. Read

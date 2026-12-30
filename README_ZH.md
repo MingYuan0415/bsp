@@ -57,8 +57,13 @@ DMA 已观察到顶部蓝线和 GUI 冻结，因此不再保留生产或实验�
 320 x 480 RGB565、80 MHz 4-wire SPI、20 行传输请求和 HAL DMA 上限、queue depth 2，并关闭
 PSRAM Direct DMA 和 TE；80 MHz 为厂商参考时钟，须在真机验证后再启用 PSRAM 直 DMA。
 [Mosaico 显示配置](espressif/esp-mosaico/board_display_profile.h)固定为
-480 x 480 RGB565、40 MHz 四线 QSPI，传输请求和 DMA 行数上限均为 30 行，
-队列深度为 5，水平刷写按 4 像素对齐。启用 PSRAM 直连 DMA，默认使用局部刷新。启用 `BOARD_LCD_TE_SYNC` 后发送 `0x35`，并向显示适配器提供 GPIO43。
+480 x 480 RGB565、48 MHz 四线 QSPI，传输请求和 DMA 行数上限均为 30 行，
+队列深度为 15。局部刷新区域水平按 4 像素、垂直按 2 像素对齐，DMA 直接读取 PSRAM。
+默认启用 `BOARD_LCD_TE_SYNC`，初始化时发送参数为 0 的 TEON 命令（`0x35`）。
+板级驱动根据 GPIO43 的下降沿和预计传输时间选择写入时机。
+启动和唤醒时，面板点亮前的重绘跳过等待。驱动用前两个有效下降沿测出扫描周期，
+用于点亮后的刷新。若信号丢失，等待超时后继续刷新。已测得周期时，
+收到下一个有效下降沿即可恢复同步。
 
 行数描述 SPI 传输请求和 HAL 约定。IDF 6.1 按 DMA 描述符边界向上取整。
 估算内部中转缓冲区时可通过 `spi_bus_get_max_transaction_len()` 获取总线实际事务上限。

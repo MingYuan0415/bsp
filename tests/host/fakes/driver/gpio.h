@@ -57,9 +57,15 @@ int gpio_sleep_sel_dis(gpio_num_t pin);
 int gpio_pullup_dis(gpio_num_t pin);
 #define GPIO_INTR_DISABLE 0
 #define GPIO_INTR_POSEDGE 1
+#define GPIO_INTR_NEGEDGE 2
+#define GPIO_NUM_43 43
 
 int gpio_get_level(gpio_num_t gpio_num);
 int gpio_intr_enable(gpio_num_t gpio_num);
 int gpio_intr_disable(gpio_num_t gpio_num);
+typedef void (*gpio_isr_t)(void *);
+int gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void *arg);
+int gpio_isr_handler_remove(gpio_num_t pin);
+int gpio_install_isr_service(int flags);
 
 #endif /* __DRIVER_GPIO_H__ */
