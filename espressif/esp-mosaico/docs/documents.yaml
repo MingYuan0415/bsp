@@ -1,6 +1,14 @@
 schema_version: 1
 board: espressif_esp_mosaico
 documents:
+  - id: esp-mosaico-panel-v1
+    title: "H0216F002AMT004-1 V1 2.16-inch 480x480 AMOLED module specification"
+    revision: "V1"
+    url: "https://dl.espressif.cn/AE/H0216F002AMT004-1%20V1%E8%A7%84%E6%A0%BC%E4%B9%A62.16%E5%AF%B8%20480X480%20QSPI%20MIPI%20%20AMOLED.pdf"
+    retrieved: "2026-12-31"
+    sha256: "N/A"
+    redistribution: link-only
+    scope: [display]
   - id: esp-mosaico-v1-0
     title: "ESP-Mosaico CoreBoard V1.0 user guide and schematics"
     revision: "V1.0"

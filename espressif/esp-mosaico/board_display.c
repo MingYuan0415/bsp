@@ -393,6 +393,19 @@ esp_err_t board_display_init(const board_revision_t *revision, i2c_master_bus_ha
     {
         .width = BOARD_LCD_HOR_RES,
         .height = BOARD_LCD_VER_RES,
+        .outline =
+        {
+            .active_width_um = BOARD_LCD_ACTIVE_WIDTH_UM,
+            .active_height_um = BOARD_LCD_ACTIVE_HEIGHT_UM,
+            .corner_radius_um =
+            {
+                [BSP_DISPLAY_CORNER_TOP_LEFT] = BOARD_LCD_CORNER_RADIUS_UM,
+                [BSP_DISPLAY_CORNER_TOP_RIGHT] = BOARD_LCD_CORNER_RADIUS_UM,
+                [BSP_DISPLAY_CORNER_BOTTOM_LEFT] = BOARD_LCD_CORNER_RADIUS_UM,
+                [BSP_DISPLAY_CORNER_BOTTOM_RIGHT] = BOARD_LCD_CORNER_RADIUS_UM,
+            },
+            .corner_radius_tolerance_um = BOARD_LCD_CORNER_TOLERANCE_UM,
+        },
         .transport =
         {
             .kind = BSP_DISPLAY_TRANSPORT_QSPI,

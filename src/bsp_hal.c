@@ -237,6 +237,7 @@ bsp_display_metrics_t bsp_display_get_metrics(void)
     {
         metrics.width = s_display_port.width;
         metrics.height = s_display_port.height;
+        metrics.outline = s_display_port.outline;
     }
     taskEXIT_CRITICAL(&s_registry_lock);
     return metrics;

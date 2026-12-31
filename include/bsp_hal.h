@@ -54,11 +54,37 @@ typedef struct bsp_display_te_config
     void (*wait_for_window)(uint16_t width, uint16_t y_start, uint16_t y_end);
 } bsp_display_te_config_t;
 
+/** @brief Index of a corner of the lit display area. */
+typedef enum bsp_display_corner
+{
+    BSP_DISPLAY_CORNER_TOP_LEFT,
+    BSP_DISPLAY_CORNER_TOP_RIGHT,
+    BSP_DISPLAY_CORNER_BOTTOM_LEFT,
+    BSP_DISPLAY_CORNER_BOTTOM_RIGHT,
+    BSP_DISPLAY_CORNER_COUNT,
+} bsp_display_corner_t;
+
+/**
+ * @brief Shape of the light-emitting display region.
+ *
+ * Widths and radii describe the active area in micrometres, not the cover
+ * glass or the touch viewing window. Radii are nominal values from the panel
+ * drawing; the tolerance is the largest allowed deviation of a radius.
+ */
+typedef struct bsp_display_outline
+{
+    uint32_t active_width_um;
+    uint32_t active_height_um;
+    uint16_t corner_radius_um[BSP_DISPLAY_CORNER_COUNT];
+    uint16_t corner_radius_tolerance_um;
+} bsp_display_outline_t;
+
 /** @brief LCD, touch, and synchronization data exported to the UI adapter. */
 typedef struct bsp_display_port
 {
     uint16_t width;                        /**< Horizontal resolution. */
     uint16_t height;                       /**< Vertical resolution. */
+    bsp_display_outline_t outline;         /**< Shape of the lit area; zero when rectangular. */
     esp_lcd_panel_handle_t panel;          /**< LCD panel handle. */
     esp_lcd_panel_io_handle_t panel_io;    /**< LCD transport handle. */
     esp_lcd_touch_handle_t touch;          /**< Touch controller handle. */
@@ -84,8 +110,9 @@ typedef struct bsp_display_lease
 /** @brief Display dimensions available without exposing device handles. */
 typedef struct bsp_display_metrics
 {
-    uint16_t width;  /**< Horizontal resolution. */
-    uint16_t height; /**< Vertical resolution. */
+    uint16_t width;                /**< Horizontal resolution. */
+    uint16_t height;               /**< Vertical resolution. */
+    bsp_display_outline_t outline; /**< Shape of the lit area; zero when rectangular. */
 } bsp_display_metrics_t;
 
 /** @brief Optional read-only fuel gauge words, normalized by the board. */
