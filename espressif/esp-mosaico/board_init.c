@@ -136,10 +136,10 @@ static esp_err_t _board_enable_rail(void)
     return result == ESP_OK ? _board_finish_rail(0) : result;
 }
 
-/* SAM8108 handles POWER independently. Only AI belongs to the key sampler. */
+/* SAM8108 handles POWER independently. BOOT supplies the logical power key. */
 esp_err_t board_input_read_power(bool *active)
 {
-    *active = false;
+    *active = gpio_get_level(BOARD_POWER_KEY_GPIO) == 0;
     return ESP_OK;
 }
 
@@ -156,6 +156,7 @@ bsp_wakeup_descriptor_t board_get_wakeup_descriptor(void)
         .gpio_mask = BOARD_INPUT_PIN_MASK | wrist,
         .active_low_mask = BOARD_INPUT_PIN_MASK | wrist,
         .wrist_mask = wrist,
+        .digital_mask = 1ULL << BOARD_POWER_KEY_GPIO,
     };
 }
 

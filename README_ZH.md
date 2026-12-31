@@ -2,7 +2,7 @@
 
 # MicroTech BSP
 
-本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8**、**Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** 和 **Espressif ESP-Mosaico（ESP32-S31）**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）。ESP-Mosaico 后端面向 CoreBoard V1.0 和 V1.2，提供 480 x 480 CO5300 QSPI AMOLED、CST9220 触摸、AI 键、由 SAM8108 处理的 POWER 键、BQ27220 电量计、BMI270 IMU、两个 BMM150 磁力计、电机/状态 LED 诊断、可选 ES8311 音频、板载 SPI NAND FAT 卷、可选 H2 DVP 摄像头和 TinyUSB CDC ACM 串口控制台；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
+本仓库是 MicroTech 的 ESP-IDF 板级支持组件，支持 **Waveshare ESP32-S3-Touch-AMOLED-1.8**、**Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** 和 **Espressif ESP-Mosaico（ESP32-S31）**。S3 后端为 368 x 448 SH8601 QSPI AMOLED、FT5x06 触摸、HOME/POWER 按键、TCA9554 扩展器、PCF85063 RTC、AXP2101 PMU、QMI8658C IMU、ES8311/NS4150B 音频和可移除 SD 存储提供统一 HAL。P4 后端提供 320 x 480 ST7796 SPI 显示、FT6336 触摸、HOME/POWER 按键、AXP2101 电源遥测、ES8311/NS4150B 音频、SDMMC 存储以及可选 OV5647 MIPI-CSI 摄像头探测（ISP RGB565 采集）。ESP-Mosaico 后端面向 CoreBoard V1.0 和 V1.2，提供 480 x 480 CO5300 QSPI AMOLED、CST9220 触摸、AI 和 BOOT 键、由 SAM8108 处理的 POWER 键、BQ27220 电量计、BMI270 IMU、两个 BMM150 磁力计、电机/状态 LED 诊断、可选 ES8311 音频、板载 SPI NAND FAT 卷、可选 H2 DVP 摄像头和 TinyUSB CDC ACM 串口控制台；无线不属本组件：P4 版型经板载 ESP32-C6 的 ESP-Hosted SDIO 链路使用 Wi-Fi 与 BLE，由根工程配置并初始化。
 
 ## 目录结构
 
@@ -135,7 +135,7 @@ V1.0 与 V1.2 资料登记在 `espressif/esp-mosaico/docs/documents.yaml`。
 | --- | --- | --- |
 | CO5300 | SPI3 数据线 GPIO36/51/35/9，CS GPIO50。GPIO60 在 50 ms 内软启动共用扩展电源轨，启动 I2C 前从 PWM 切换到普通输出，切换期间保持低电平。资源释放失败后可重试。CPU 浅睡时 GPIO60 保持低电平，复位和 CS 保持高电平。Sleep In 成功后才算完成熄屏。Sleep Out 后写入完整首帧再点亮面板。 | `bsp_display_port_t`、`bsp_hal_get_screen()` |
 | CST9220 | I2C 地址 `0x5a`，GPIO6 中断，两轴坐标均为 0–479。触摸与屏幕共用复位脚。熄屏时屏蔽触摸中断，显示恢复完成后重新开启。触摸不参与唤醒。 | `BSP_CAPABILITY_TOUCH` |
-| AI | GPIO7 产生 HOME 事件。SAM8108 独立处理 POWER，BOOT 用于恢复下载。 | `bsp_hal_get_input()` |
+| 按键 | AI（GPIO7）上报 HOME，BOOT（GPIO61）运行时上报逻辑 POWER，开机时按住可进入下载模式。SAM8108 独立处理物理 POWER 键。 | `bsp_hal_get_input()` |
 | 电源 | BQ27220 位于 `0x55`，采集电压、电量和带符号电流。GPIO57 为开漏输出，拉低请求关机。 | `bsp_hal_get_power()` |
 | BMI270 | `0x69`，100 Hz，±4 g，±2000 dps。GPIO2 由多个传感器共用，驱动轮询数据就绪位。抬腕唤醒模式下关闭陀螺仪，加速度计以 50 Hz 运行。 | `bsp_hal_get_imu()` |
 | 诊断 | 位于 `0x11` 和 `0x12` 的两个 BMM150 使用常规重复测量次数，工作时以 20 Hz 更新，每次轮询分别检查各自的数据就绪标志，采样结束后休眠。驱动先检查原始溢出码，再补偿同一次读取的数据，返回值的对应位标记溢出的传感器。有效磁场向量各分量有限，X/Y 在 ±1300 µT 内，Z 在 ±2500 µT 内。单轴可为零，全零向量无效。两版主板均无需轮询电源管理中断。马达与 V1.0 的 GPIO3 状态灯支持定时自检。 | `bsp_power_ops_t.diagnostics` |
@@ -178,7 +178,7 @@ USB 主机枚举成功表示已接入 VBUS。仅靠电量计无法区分充满�
 
 两版主板的 R28、R29 均为 100 kΩ，NS4150B 的增益为 300 kΩ / 100 kΩ，即 9.54 dB。
 ES8311 的增益计算将两路供电均按 3.3 V 估算，以便电池供电时留出余量。
-麦克风使用 ADC 输入，关闭 DAC 参考通道。GPIO7 的 AI 键与 GPIO2 的可选 BMI270 抬腕检测均可唤醒轻睡眠中的设备，均为低电平有效。驱动读取 BMI270 锁存状态，区分抬腕与共用 GPIO2 的两颗 BMM150 的中断。
+麦克风使用 ADC 输入，关闭 DAC 参考通道。GPIO7 的 AI 键与 GPIO2 的可选 BMI270 抬腕检测使用 EXT1 唤醒，GPIO61 的 BOOT 键使用数字 GPIO 轻睡眠唤醒，三者均为低电平有效。驱动读取 BMI270 锁存状态，区分抬腕与共用 GPIO2 的两颗 BMM150 的中断。
 
 ## 共用设备行为
 
@@ -289,7 +289,7 @@ STREAMOFF/pool 释放失败重试和 close/video/LDO 分步 deinit 重试与资�
 adapter；TE-off partial 路径与所消费的 transport descriptor 映射由该 adapter 的
 套件负责。
 
-Mosaico 测试覆盖两版引脚、未知版本、缓存仲裁策略、供电和触摸初始化失败、屏幕显示与亮度、AI 按键接线、
+Mosaico 测试覆盖两版引脚、未知版本、缓存仲裁策略、供电和触摸初始化失败、屏幕显示与亮度、AI 和 BOOT 按键接线、
 ES8311 参数和生命周期、BMI270 与双 BMM150 读数及故障、BQ27220 容量迁移、延迟回读、
 学习容量保留、配置中途主机复位及逐次 I2C 传输超时、CDC 控制时序和日志保留
 以及 NAND 卷头与 NVS 标记处理。摄像头测试覆盖 EEPROM 校验、两款传感器的 SCCB 驱动、GPIO 归属、SC101IOT 格式优先级、寄存器读写或回读校验失败后的重试、DVP 短帧、借出缓冲区隔离、启动失败和释放重试。
@@ -309,7 +309,7 @@ build/mosaico_nand_test.elf
 并检查删除后可用空间恢复。第三次写满整个卷，检查短写和 `ENOSPC`，回写文件头，
 重新挂载后验证文件长度和末尾数据。SPI 设备和 NVS 初始化标志由测试替身提供。
 
-两版 Mosaico 的硬件核验包括冷启动、局部刷新、边缘触摸、AI 唤醒、录放、电量、IMU 轴向、
+两版 Mosaico 的硬件核验包括冷启动、局部刷新、边缘触摸、AI 和 BOOT 唤醒、录放、电量、IMU 轴向、
 双磁力计、马达脉冲、NAND 重新挂载与 CDC 重新枚举。V1.0 另测状态灯脉冲。
 两款摄像头板分别核验冷启动识别、画面方向与色彩、补光时序、镜像、PNG 回看、反复开关相机及预览中通过 USB 重启。拔下模块后再测空槽启动。
 

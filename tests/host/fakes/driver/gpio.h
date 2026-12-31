@@ -11,6 +11,7 @@ typedef int gpio_mode_t;
 #define GPIO_NUM_51 51
 #define GPIO_NUM_57 57
 #define GPIO_NUM_60 60
+#define GPIO_NUM_61 61
 #define GPIO_MODE_OUTPUT 2
 #define GPIO_MODE_OUTPUT_OD 3
 int gpio_set_level(gpio_num_t pin, unsigned level);

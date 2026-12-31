@@ -572,8 +572,7 @@ esp_err_t board_input_start(void)
     }
 
     s_pins_owned = true;
-#ifdef BOARD_POWER_KEY_GPIO
-    /* R29 already biases PWR_KEY. An extra pull-up draws current at idle. */
+#ifdef BOARD_POWER_KEY_EXTERNAL_BIAS
     result = gpio_pullup_dis(BOARD_POWER_KEY_GPIO);
 #endif
 #ifdef BOARD_INPUT_CHECK_STAGE

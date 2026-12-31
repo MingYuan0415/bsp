@@ -12,7 +12,7 @@ removable SD storage. The P4 backend provides the 320 x 480 ST7796 SPI display,
 FT6336 touch, HOME/POWER keys, AXP2101 power telemetry, ES8311/NS4150B audio
 and SDMMC storage, plus an optional OV5647 MIPI-CSI camera probe with ISP
 RGB565 capture. The ESP-Mosaico backend targets CoreBoard revisions V1.0 and
-V1.2 and provides a 480 x 480 CO5300 QSPI AMOLED, CST9220 touch, the AI key,
+V1.2 and provides a 480 x 480 CO5300 QSPI AMOLED, CST9220 touch, AI and BOOT keys,
 SAM8108-handled POWER key, BQ27220 gauge, BMI270 IMU, two BMM150 magnetometers,
 motor/status-LED diagnostics, optional ES8311 audio, an on-board SPI NAND FAT
 volume, an optional H2 DVP camera and a TinyUSB CDC ACM console. The radio is not part of this component: the P4 board
@@ -200,7 +200,7 @@ releases media, audio, sensors, input and display before deleting the bus.
 | --- | --- | --- |
 | CO5300 | SPI3 data GPIO36/51/35/9, CS GPIO50. GPIO60 ramps the shared expansion rail over 50 ms and stays low through the PWM-to-GPIO handoff before I2C starts. Failed cleanup can be retried. CPU light sleep keeps GPIO60 low and both reset and CS high. Screen suspend commits after Sleep In succeeds. Sleep Out prepares the hidden panel for the first full frame. | `bsp_display_port_t`, `bsp_hal_get_screen()` |
 | CST9220 | I2C address `0x5a`, GPIO6 interrupt, 0–479 on both axes. Touch shares LCD reset. The IRQ stays gated until resume commit and is excluded from wake sources. | `BSP_CAPABILITY_TOUCH` |
-| AI | GPIO7 drives HOME events. SAM8108 handles POWER and BOOT remains available for recovery. | `bsp_hal_get_input()` |
+| Keys | AI (GPIO7) reports HOME. BOOT (GPIO61) reports logical POWER at runtime and selects download mode at power-on. SAM8108 handles the physical POWER button. | `bsp_hal_get_input()` |
 | Power | BQ27220 at `0x55` samples voltage, state of charge and signed current. GPIO57 is open drain and requests shutdown when low. | `bsp_hal_get_power()` |
 | BMI270 | `0x69`, 100 Hz, ±4 g, ±2000 dps. The driver polls data-ready bits because GPIO2 is shared. Wrist wake runs the accelerometer at 50 Hz with the gyroscope off. | `bsp_hal_get_imu()` |
 | Diagnostics | Two BMM150 devices at `0x11` and `0x12` sleep between sessions. They run at 20 Hz with regular repetitions. Each poll checks both data-ready flags independently. The driver checks raw overflow codes before compensating the same burst and flags each affected sensor in the return mask. Valid vectors are finite, nonzero and within ±1300 µT on X/Y and ±2500 µT on Z. Individual axes may be zero. Neither board revision polls a PMU interrupt. Timed self-tests drive the motor and the V1.0 LED on GPIO3. | `bsp_power_ops_t.diagnostics` |
@@ -269,8 +269,9 @@ on a wall charger from an idle cell.
 R28 and R29 are 100 kΩ on both revisions. The NS4150B gain of 300 kΩ / 100 kΩ
 is 9.54 dB. The ES8311 gain calculation uses 3.3 V for both supplies to
 leave headroom on battery power. The microphone uses the ADC without the
-DAC reference. The AI key on GPIO7 and optional BMI270 wrist detection on
-GPIO2 wake the board from light sleep. Both inputs are active low. The driver
+DAC reference. AI on GPIO7 and optional BMI270 wrist detection on GPIO2 use
+EXT1 wake. BOOT on GPIO61 uses digital GPIO light-sleep wake. All three
+inputs are active low. The driver
 checks the latched wrist status to distinguish the BMI270 from the two
 BMM150s sharing GPIO2.
 
@@ -453,7 +454,7 @@ consuming component; that adapter's suite is responsible for the TE-off partial
 path and the transport descriptor mapping it consumes.
 
 The Mosaico fixtures cover both pin maps, unknown revisions, cache policy, rail and touch
-failures, panel visibility and brightness, AI wiring, ES8311 parameters and
+failures, panel visibility and brightness, AI and BOOT wiring, ES8311 parameters and
 lifecycle, BMI270 and both BMM150 readouts and failures, CDC sequences,
 log retention and NAND header and NVS marker handling. BQ27220 tests
 exercise capacity migration, delayed readback, learned capacity retention,
@@ -485,7 +486,7 @@ length and tail after remount. The emulator substitutes the SPI device and
 NVS initialization marker.
 
 Hardware checks on both Mosaico revisions include cold boot, partial
-refresh and touch at the edges, AI wake, record and playback, power
+refresh and touch at the edges, AI and BOOT wake, record and playback, power
 readings, IMU axes, two magnetic field readings, motor pulse, NAND
 remount and CDC re-enumeration. V1.0 also has an LED pulse test.
 For each camera PCB check cold detection, image orientation and color,

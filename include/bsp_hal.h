@@ -229,6 +229,7 @@ typedef struct bsp_wakeup_descriptor
 {
     uint64_t gpio_mask;       /**< GPIOs enabled as wake sources. */
     uint64_t active_low_mask; /**< Wake sources active at low level. */
+    uint64_t digital_mask;    /**< Input using digital GPIO light-sleep wake instead of EXT1. */
     uint64_t wrist_mask;      /**< Subset that requires wrist detection and source verification. */
 } bsp_wakeup_descriptor_t;
 

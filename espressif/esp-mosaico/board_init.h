@@ -11,7 +11,8 @@
 
 #define BOARD_SENSOR_INT GPIO_NUM_2
 #define BOARD_INPUT_HOME_GPIO GPIO_NUM_7
-#define BOARD_INPUT_PIN_MASK (1ULL << BOARD_INPUT_HOME_GPIO)
+#define BOARD_POWER_KEY_GPIO GPIO_NUM_61
+#define BOARD_INPUT_PIN_MASK ((1ULL << BOARD_INPUT_HOME_GPIO) | (1ULL << BOARD_POWER_KEY_GPIO))
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,7 +24,7 @@ esp_err_t board_init(void);
 esp_err_t board_deinit(void);
 /** @brief Return capabilities registered during this boot. */
 bsp_capabilities_t board_get_capabilities(void);
-/** @brief Report the AI key and optional shared sensor wake line. */
+/** @brief Report AI, BOOT and the optional shared sensor wake line. */
 bsp_wakeup_descriptor_t board_get_wakeup_descriptor(void);
 /** @brief Stop the common key sampler. */
 esp_err_t board_input_deinit(void);

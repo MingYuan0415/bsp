@@ -87,6 +87,12 @@ void cache_ll_preload_set_strategy(uint32_t level, cache_type_t type,
     s_state.cache_configured = true;
 }
 
+int gpio_get_level(gpio_num_t pin)
+{
+    assert(pin == 61);
+    return s_state.levels[pin];
+}
+
 int gpio_set_level(gpio_num_t pin, unsigned level)
 {
     assert(pin == 57 || pin == 60 || (pin == 56 && s_state.version == 0x0100));
@@ -269,7 +275,8 @@ esp_err_t board_audio_deinit(void)
 
 esp_err_t board_input_start(void)
 {
-    assert(BOARD_INPUT_HOME_GPIO == 7 && BOARD_INPUT_PIN_MASK == (1ULL << 7));
+    assert(BOARD_INPUT_HOME_GPIO == 7 && BOARD_POWER_KEY_GPIO == 61);
+    assert(BOARD_INPUT_PIN_MASK == ((1ULL << 7) | (1ULL << 61)));
     s_state.input = true;
     return ESP_OK;
 }
@@ -375,7 +382,13 @@ static void _test_init(uint16_t version, test_scenario_t scenario, esp_err_t exp
                                           BSP_CAPABILITY_INPUT | BSP_CAPABILITY_NAND |
                                           (camera_present ? BSP_CAPABILITY_CAMERA : 0)));
         assert(bsp_hal_get_audio() == NULL);
-        bool active = true;
+        bsp_wakeup_descriptor_t wake = {0};
+        assert(bsp_get_wakeup_descriptor(&wake) == ESP_OK);
+        assert(wake.gpio_mask == BOARD_INPUT_PIN_MASK && wake.active_low_mask == wake.gpio_mask);
+        assert(wake.digital_mask == (1ULL << 61) && !wake.wrist_mask);
+        bool active = false;
+        assert(board_input_read_power(&active) == ESP_OK && active);
+        s_state.levels[61] = 1;
         assert(board_input_read_power(&active) == ESP_OK && !active);
         mosaico_display_test_screen();
     }

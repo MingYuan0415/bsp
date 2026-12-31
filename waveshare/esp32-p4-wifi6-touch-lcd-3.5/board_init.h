@@ -26,6 +26,7 @@ extern "C" {
 #define BOARD_INPUT_PIN_MASK ((1ULL << BOARD_HOME_KEY_GPIO) | (1ULL << BOARD_POWER_KEY_GPIO))
 #define BOARD_HOME_KEY_GPIO               (GPIO_NUM_35)
 #define BOARD_POWER_KEY_GPIO              (GPIO_NUM_49)
+#define BOARD_POWER_KEY_EXTERNAL_BIAS     1 /* R29 biases PWR_KEY. */
 
 /** @brief Recoverable LCD/panel lifecycle phase. */
 typedef enum
