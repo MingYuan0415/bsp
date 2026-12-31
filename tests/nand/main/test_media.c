@@ -1,6 +1,8 @@
 #include "board_media.h"
+#include "board_nand_volume.h"
 #include "esp_nand_blockdev.h"
 #include "esp_vfs.h"
+#include "nand.h"
 #include "nand_linux_mmap_emul.h"
 
 #include <assert.h>
@@ -28,6 +30,39 @@ static bool s_pending;
 static bool s_fail_guard;
 static bool s_fail_commit;
 static bool s_fail_erase;
+static uint32_t s_refresh_pages;
+static bool s_fail_sync;
+
+esp_err_t __real_spi_nand_flash_read_page(spi_nand_flash_device_t *dev, uint8_t *data,
+        uint32_t page);
+
+/* The Linux backend leaves ECC status untouched. Inject the same status as
+ * the chip so the driver applies its own refresh threshold and write path. */
+esp_err_t __wrap_spi_nand_flash_read_page(spi_nand_flash_device_t *dev, uint8_t *data,
+        uint32_t page)
+{
+    uint32_t bit = page < 32U ? 1U << page : 0;
+    if (s_refresh_pages & bit)
+    {
+        s_refresh_pages &= ~bit;
+        dev->chip.ecc_data.ecc_corrected_bits_status = NAND_ECC_1_TO_4_BITS_CORRECTED;
+    }
+    esp_err_t result = __real_spi_nand_flash_read_page(dev, data, page);
+    dev->chip.ecc_data.ecc_corrected_bits_status = NAND_ECC_OK;
+    return result;
+}
+
+esp_err_t __real_spi_nand_flash_sync(spi_nand_flash_device_t *dev);
+
+esp_err_t __wrap_spi_nand_flash_sync(spi_nand_flash_device_t *dev)
+{
+    if (s_fail_sync)
+    {
+        s_fail_sync = false;
+        return ESP_FAIL;
+    }
+    return __real_spi_nand_flash_sync(dev);
+}
 
 int nand_host_close(int fd)
 {
@@ -97,15 +132,14 @@ esp_err_t bsp_hal_register_media(const bsp_media_ops_t *ops)
     return ESP_OK;
 }
 
-static void _damage_logical_page(uint32_t page)
+static void _write_logical_page(uint32_t page, const uint8_t *data)
 {
     esp_blockdev_handle_t raw;
     esp_blockdev_handle_t logical;
-    static const uint8_t zero[PAGE_BYTES];
     ESP_ERROR_CHECK(board_nand_open(&raw));
     ESP_ERROR_CHECK(spi_nand_flash_wl_get_blockdev(raw, &logical));
     assert(logical->geometry.write_size == PAGE_BYTES);
-    ESP_ERROR_CHECK(logical->ops->write(logical, zero, page * PAGE_BYTES, sizeof(zero)));
+    ESP_ERROR_CHECK(logical->ops->write(logical, data, page * PAGE_BYTES, PAGE_BYTES));
     ESP_ERROR_CHECK(logical->ops->sync(logical));
     ESP_ERROR_CHECK(logical->ops->release(logical));
 }
@@ -292,6 +326,20 @@ void app_main(void)
     ESP_ERROR_CHECK(s_media.sync());
     ESP_ERROR_CHECK(s_media.unmount());
     assert(s_image[4 * BLOCK_BYTES + PAGE_BYTES] == 0);
+    /* A failed checkpoint must fail the mount itself, before unmount can sync. */
+    s_refresh_pages = 1U << 8;
+    s_fail_sync = true;
+    assert(s_media.mount(&normal) == ESP_FAIL && !s_media.is_mounted());
+    assert(!s_refresh_pages && !s_fail_sync);
+    ESP_ERROR_CHECK(s_media.unmount());
+
+    /* MicroTech header, FAT boot sector and a FAT entry page. */
+    s_refresh_pages = (1U << 0) | (1U << 1) | (1U << 8);
+    ESP_ERROR_CHECK(s_media.mount(&normal));
+    assert(!s_refresh_pages);
+    _round_trip(false);
+    ESP_ERROR_CHECK(s_media.unmount());
+    assert(s_writes > 0);
     ESP_ERROR_CHECK(s_media.mount(&normal));
     _round_trip(false);
     ESP_ERROR_CHECK(s_media.get_space(&total, &available));
@@ -324,17 +372,32 @@ void app_main(void)
 
     /* A missing marker with intact FAT and a valid marker with a damaged FAT
      * boot sector both leave the NAND untouched, including during teardown. */
-    _damage_logical_page(0);
+    static const uint8_t zero[PAGE_BYTES];
+    _write_logical_page(0, zero);
+    s_refresh_pages = 1U;
     assert(s_media.mount(&normal) == ESP_ERR_NOT_FOUND && !s_media.is_mounted());
+    assert(!s_refresh_pages);
     ESP_ERROR_CHECK(s_media.unmount());
     assert(s_erases == 0 && s_writes == 0);
     ESP_ERROR_CHECK(s_media.mount(&recover));
     ESP_ERROR_CHECK(s_media.unmount());
-    _damage_logical_page(1);
-    assert(s_media.mount(&normal) == ESP_FAIL && !s_media.is_mounted());
+    /* A valid header bounding a larger FAT passes f_mount but fails the
+     * capacity check after the FAT scan. Discard all pending refreshes. */
+    static uint8_t header[PAGE_BYTES];
+    board_nand_header_encode(header, PAGE_BYTES, BOARD_NAND_MIN_PAGES);
+    _write_logical_page(0, header);
+    s_refresh_pages = 1U << 8;
+    assert(s_media.mount(&normal) == ESP_ERR_INVALID_RESPONSE && !s_media.is_mounted());
+    assert(!s_refresh_pages);
     ESP_ERROR_CHECK(s_media.unmount());
     assert(s_erases == 0 && s_writes == 0);
-    puts("PASS 128 MiB Mosaico NAND, interrupted erase, recovery, UTF-8 file, "
+    _write_logical_page(1, zero);
+    s_refresh_pages = 1U << 1;
+    assert(s_media.mount(&normal) == ESP_FAIL && !s_media.is_mounted());
+    assert(!s_refresh_pages);
+    ESP_ERROR_CHECK(s_media.unmount());
+    assert(s_erases == 0 && s_writes == 0);
+    puts("PASS 128 MiB Mosaico NAND, ECC refresh, sync failure, interrupted erase, recovery, UTF-8 file, "
          "two 30-minute streams, ENOSPC recording recovery, remount and damaged FAT");
     exit(0);
 }

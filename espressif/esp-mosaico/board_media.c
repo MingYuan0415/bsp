@@ -5,6 +5,7 @@
 #include "board_nand_volume.h"
 #include "esp_blockdev/generic_partition.h"
 #include "esp_nand_blockdev.h"
+#include "nand.h"
 #include "esp_vfs_fat.h"
 #include "diskio_impl.h"
 #include "diskio_bdl.h"
@@ -19,6 +20,13 @@
 #define MEDIA_PATH "/media"
 #define MEDIA_FORMAT_WORK_BYTES 4096U
 
+typedef struct media_refresh
+{
+    struct media_refresh *next;
+    uint32_t page;
+    uint8_t data[];
+} media_refresh_t;
+
 /* sd_storage_service serializes lifecycle changes and drains all file
  * leases before a destructive request or release reaches this backend. */
 typedef struct board_media
@@ -26,6 +34,7 @@ typedef struct board_media
     esp_blockdev_handle_t physical;
     esp_blockdev_handle_t logical;
     esp_blockdev_handle_t volume;
+    media_refresh_t *refresh;
     BYTE drive;
     char drive_path[3];
     FATFS *filesystem;
@@ -246,8 +255,8 @@ static esp_err_t _media_verify_new_filesystem(void)
     return _media_sync();
 }
 
-static esp_err_t _media_mount_volume(const bsp_media_config_t *cfg, bool initialize,
-                                     uint8_t *work)
+static esp_err_t _media_check_volume(const bsp_media_config_t *cfg, bool initialize,
+                                     uint8_t *work, uint64_t *total, uint64_t *available)
 {
     esp_blockdev_handle_t dev = s_media.logical;
     const size_t page = dev->geometry.read_size;
@@ -297,10 +306,8 @@ static esp_err_t _media_mount_volume(const bsp_media_config_t *cfg, bool initial
     {
         return ESP_FAIL;
     }
-    uint64_t total = 0;
-    uint64_t available = 0;
-    result = esp_vfs_fat_info(MEDIA_PATH, &total, &available);
-    if (result != ESP_OK || total == 0 || total > (uint64_t)pages * page || available > total)
+    result = esp_vfs_fat_info(MEDIA_PATH, total, available);
+    if (result != ESP_OK || *total == 0 || *total > (uint64_t)pages * page || *available > *total)
     {
         return ESP_ERR_INVALID_RESPONSE;
     }
@@ -330,15 +337,81 @@ static esp_err_t _media_mount_volume(const bsp_media_config_t *cfg, bool initial
             return result;
         }
     }
-    /* Keep ECC relocation, mark-bad and erase disabled at the physical layer
-     * through both the marker check and the non-formatting FAT probe. */
+    return ESP_OK;
+}
+
+/* spi_nand_flash 1.5.1 calls the FTL write callback from read_page after
+ * correcting ECC. Keep the corrected bytes until the whole volume passes
+ * the read-only probe, including the header, FAT and capacity checks. */
+static esp_err_t _media_defer_refresh(spi_nand_flash_device_t *nand, const uint8_t *data,
+                                      uint32_t page)
+{
+    if (!nand_ecc_exceeds_data_refresh_threshold(&nand->chip.ecc_data))
+    {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    media_refresh_t *refresh = malloc(sizeof(*refresh) + nand->chip.page_size);
+    if (!refresh)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+    refresh->page = page;
+    memcpy(refresh->data, data, nand->chip.page_size);
+    refresh->next = s_media.refresh;
+    s_media.refresh = refresh;
+    return ESP_OK;
+}
+
+static esp_err_t _media_mount_volume(const bsp_media_config_t *cfg, bool initialize,
+                                     uint8_t *work)
+{
+    uint64_t total = 0;
+    uint64_t available = 0;
+    spi_nand_flash_device_t *nand = s_media.physical->ctx;
+    const spi_nand_ops *ops = nand->ops;
+    spi_nand_ops probe = *ops;
+    if (!initialize)
+    {
+        probe.write = _media_defer_refresh;
+        nand->ops = &probe;
+    }
+    esp_err_t err = _media_check_volume(cfg, initialize, work, &total, &available);
+    nand->ops = ops;
+    if (err != ESP_OK)
+    {
+        goto exit;
+    }
     s_media.physical->device_flags.read_only = false;
+    for (media_refresh_t *item = s_media.refresh; item; item = item->next)
+    {
+        err = spi_nand_flash_write_page(nand, item->data, item->page);
+        if (err != ESP_OK)
+        {
+            goto exit;
+        }
+    }
+    if (s_media.refresh)
+    {
+        err = _media_sync();
+        if (err != ESP_OK)
+        {
+            goto exit;
+        }
+    }
     s_media.max_files = cfg->max_files;
     s_media.allocation_unit = cfg->allocation_unit_size;
     s_media.mounted = true;
     LOG_I("MicroTech volume %s: %llu / %llu bytes free", MEDIA_PATH,
           (unsigned long long)available, (unsigned long long)total);
-    return ESP_OK;
+
+exit:
+    while (s_media.refresh)
+    {
+        media_refresh_t *item = s_media.refresh;
+        s_media.refresh = item->next;
+        free(item);
+    }
+    return err;
 }
 
 static esp_err_t _media_open(const bsp_media_config_t *cfg, bool initialize)

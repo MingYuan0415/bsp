@@ -45,6 +45,9 @@ if(MT_BOARD_VENDOR STREQUAL "waveshare")
     target_include_directories(${COMPONENT_LIB} SYSTEM PRIVATE
         "${XPOWERSLIB_ROOT}/src"
         "${XPOWERSLIB_ROOT}/src/REG")
+elseif(MT_BOARD_ID STREQUAL "espressif_esp_mosaico")
+    idf_component_get_property(nand_dir espressif__spi_nand_flash COMPONENT_DIR)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${nand_dir}/priv_include")
 endif()
 
 if(MT_BOARD_CAPABILITY_DEFINES)

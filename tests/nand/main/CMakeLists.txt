@@ -9,4 +9,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE "-idirafter${bsp}/tests/host/fak
 # The emulator owns a native mkstemp() FD. Only its mmap backing file must
 # bypass the Linux target's ESP-VFS replacements for close and ftruncate.
 idf_component_get_property(nand espressif__spi_nand_flash COMPONENT_LIB)
+idf_component_get_property(nand_dir espressif__spi_nand_flash COMPONENT_DIR)
+target_include_directories(${COMPONENT_LIB} PRIVATE "${nand_dir}/priv_include")
 target_compile_definitions(${nand} PRIVATE close=nand_host_close ftruncate=nand_host_ftruncate)
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_nand_flash_read_page"
+                                               "-Wl,--wrap=spi_nand_flash_sync")
