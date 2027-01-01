@@ -10,7 +10,7 @@ extern "C" {
 
 /**
  * @brief Hold board power through deep sleep and arm the optional wrist filter.
- * @param[in,out] ext1_mask Enabled inputs. LP-owned inputs are removed on success.
+ * @param[in,out] ext1_mask Enabled inputs. GPIO2 stays on EXT1 if the LP filter cannot start.
  * @return ESP_OK when ready, or a hardware error with all changes rolled back.
  */
 esp_err_t bsp_mosaico_prepare_deep_sleep(uint64_t *ext1_mask);

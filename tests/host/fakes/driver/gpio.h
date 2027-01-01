@@ -59,6 +59,7 @@ int gpio_pullup_dis(gpio_num_t pin);
 #define GPIO_INTR_DISABLE 0
 #define GPIO_INTR_POSEDGE 1
 #define GPIO_INTR_NEGEDGE 2
+#define GPIO_INTR_LOW_LEVEL 4
 #define GPIO_NUM_43 43
 
 int gpio_get_level(gpio_num_t gpio_num);

@@ -30,7 +30,6 @@ static esp_err_t _start_filter(void)
     {
         return result;
     }
-    s_filter = true;
     result = rtc_gpio_init(BOARD_SENSOR_INT);
     if (result == ESP_OK)
     {
@@ -42,16 +41,13 @@ static esp_err_t _start_filter(void)
     }
     if (result == ESP_OK)
     {
-        result = rtc_gpio_wakeup_enable(BOARD_SENSOR_INT, GPIO_INTR_NEGEDGE);
+        /* S31 RTC IO supports level wake. The BMI270 latches INT1 low. */
+        result = rtc_gpio_wakeup_enable(BOARD_SENSOR_INT, GPIO_INTR_LOW_LEVEL);
     }
     if (result == ESP_OK)
     {
         ulp_lp_core_cfg_t config = {.wakeup_source = ULP_LP_CORE_WAKEUP_SOURCE_LP_IO};
         result = ulp_lp_core_run(&config);
-    }
-    if (result == ESP_OK && !rtc_gpio_get_level(BOARD_SENSOR_INT))
-    {
-        return ESP_ERR_INVALID_STATE;
     }
     return result == ESP_OK ? esp_sleep_enable_ulp_wakeup() : result;
 }
@@ -91,8 +87,19 @@ esp_err_t bsp_mosaico_prepare_deep_sleep(uint64_t *ext1_mask)
 #if CONFIG_MOSAICO_LP_WRIST_FILTER
     if (result == ESP_OK && (*ext1_mask & wrist))
     {
-        result = _start_filter();
-        if (result == ESP_OK)
+        const esp_err_t filter = _start_filter();
+        if (filter != ESP_OK)
+        {
+            /* EXT1 can still monitor the same line after returning it to GPIO. */
+            _stop_filter();
+            LOG_W("LP wrist filter unavailable (%d), using EXT1", (int)filter);
+        }
+        s_filter = filter == ESP_OK;
+        if (!(s_filter ? rtc_gpio_get_level(BOARD_SENSOR_INT) : gpio_get_level(BOARD_SENSOR_INT)))
+        {
+            result = ESP_ERR_INVALID_STATE;
+        }
+        else if (s_filter)
         {
             *ext1_mask &= ~wrist;
         }

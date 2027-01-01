@@ -280,8 +280,10 @@ Mosaico waits for low-level key interrupts between presses and samples at
 20 ms during debounce and hold. Deep sleep holds GPIO60 low and GPIO57
 released. On wake the BSP reads the latched BMI270 status before sensor
 initialization. With LP Core support enabled, the optional
-`CONFIG_MOSAICO_LP_WRIST_FILTER` samples GPIO2 again after 8 ms and wakes
-the main CPU only if it is still low. AI remains on EXT1.
+`CONFIG_MOSAICO_LP_WRIST_FILTER` uses a low level on GPIO2 to wake the
+LP Core. It samples GPIO2 again after 8 ms and wakes the main CPU only
+if the line is still low. If the filter fails to start, GPIO2 falls back
+to EXT1. AI remains on EXT1.
 
 ## Shared device behavior
 

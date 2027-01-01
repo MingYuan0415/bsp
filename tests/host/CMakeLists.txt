@@ -270,6 +270,9 @@ add_mosaico_test(board_mosaico_camera_test ${MOSAICO_BOARD}/board_camera.c ${MOS
 target_include_directories(board_mosaico_camera_test PRIVATE mosaico_fakes fakes ../../include)
 add_mosaico_test(board_mosaico_camera_dvp_test ${MOSAICO_BOARD}/board_camera_dvp.c)
 target_include_directories(board_mosaico_camera_dvp_test PRIVATE mosaico_fakes fakes ../../include)
+add_mosaico_test(board_mosaico_sleep_test ${MOSAICO_BOARD}/board_sleep.c)
+target_compile_definitions(board_mosaico_sleep_test PRIVATE CONFIG_MOSAICO_LP_WRIST_FILTER=1)
+target_include_directories(board_mosaico_sleep_test PRIVATE mosaico_fakes fakes ../../include)
 add_mosaico_test(board_mosaico_gauge_test ${MOSAICO_BOARD}/board_gauge.c)
 target_include_directories(board_mosaico_gauge_test PRIVATE fakes ../../include)
 add_mosaico_test(board_mosaico_gauge_profile_test ${MOSAICO_BOARD}/board_gauge.c)
@@ -361,6 +364,7 @@ set(BSP_C_TEST_TARGETS
     board_mosaico_gauge_test
     board_mosaico_lifecycle_test
     board_mosaico_sensors_test
+    board_mosaico_sleep_test
     board_mosaico_revision_test
     board_mosaico_usb_sequence_test
     board_mosaico_usb_log_test
