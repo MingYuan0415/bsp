@@ -2,6 +2,9 @@
 #include "mt_log.h"
 
 #include "board_init.h"
+#ifdef ESP_PLATFORM
+    #include "esp_system.h"
+#endif
 #include "board_media.h"
 #include "board_camera.h"
 #include "board_audio.h"
@@ -15,7 +18,6 @@
 #include "freertos/task.h"
 #include "hal/cache_ll.h"
 
-#define BOARD_RAIL_GPIO GPIO_NUM_60
 
 static const board_revision_t *s_revision;
 static i2c_master_bus_handle_t s_bus;
@@ -194,7 +196,17 @@ esp_err_t board_init(void)
     result = _board_output(BOARD_SHUTDOWN_GPIO, GPIO_MODE_OUTPUT_OD, 1);
     if (result == ESP_OK)
     {
-        result = _board_enable_rail();
+#ifdef ESP_PLATFORM
+        if (esp_reset_reason() == ESP_RST_DEEPSLEEP)
+        {
+            /* GPIO60 was held low. Keep the IMU's latched status intact. */
+            result = _board_output(BOARD_RAIL_GPIO, GPIO_MODE_OUTPUT, 0);
+        }
+        else
+#endif
+        {
+            result = _board_enable_rail();
+        }
     }
     if (result == ESP_OK && s_revision->codec_power >= 0)
     {
@@ -219,6 +231,12 @@ esp_err_t board_init(void)
     {
         return result;
     }
+#ifdef ESP_PLATFORM
+    if (esp_reset_reason() == ESP_RST_DEEPSLEEP)
+    {
+        board_sleep_wake(s_bus);
+    }
+#endif
     result = board_display_init(s_revision, s_bus);
     if (result != ESP_OK)
     {

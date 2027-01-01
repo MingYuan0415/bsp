@@ -46,6 +46,11 @@ if(MT_BOARD_VENDOR STREQUAL "waveshare")
         "${XPOWERSLIB_ROOT}/src"
         "${XPOWERSLIB_ROOT}/src/REG")
 elseif(MT_BOARD_ID STREQUAL "espressif_esp_mosaico")
+    if(CONFIG_MOSAICO_LP_WRIST_FILTER)
+        # The LP sub-build reads the embedding component's interface includes.
+        target_link_libraries(${COMPONENT_LIB} PUBLIC idf::ulp)
+        ulp_embed_binary(mosaico_wrist "${BOARD_PATH}/ulp/wrist.c" "${BOARD_PATH}/board_sleep.c")
+    endif()
     idf_component_get_property(nand_dir espressif__spi_nand_flash COMPONENT_DIR)
     target_include_directories(${COMPONENT_LIB} PRIVATE "${nand_dir}/priv_include")
 endif()

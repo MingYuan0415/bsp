@@ -7,6 +7,8 @@
 #include "driver/i2c_master.h"
 
 #define BOARD_SHUTDOWN_GPIO GPIO_NUM_57
+#define BOARD_RAIL_GPIO GPIO_NUM_60
+#define BOARD_IMU_ADDRESS 0x69U
 #define BOARD_CAMERA_LEFT_CONNECTOR "H2"
 
 #define BOARD_SENSOR_INT GPIO_NUM_2
@@ -20,6 +22,8 @@ extern "C" {
 
 /** @brief Initialize this revision's peripherals and register HAL operations. */
 esp_err_t board_init(void);
+/** @brief Release RTC inputs and sample the latched interrupt before sensor reset. */
+void board_sleep_wake(i2c_master_bus_handle_t bus);
 /** @brief Release peripherals in reverse ownership order. */
 esp_err_t board_deinit(void);
 /** @brief Return capabilities registered during this boot. */

@@ -43,6 +43,9 @@ typedef struct board_input_poll_state
 } board_input_poll_state_t;
 
 static bool s_pins_owned;
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+    static TaskHandle_t s_key_isr_task;
+#endif
 static TaskHandle_t s_input_task = NULL;
 static SemaphoreHandle_t s_task_stopped = NULL;
 static SemaphoreHandle_t s_task_paused = NULL;
@@ -219,10 +222,55 @@ static void _board_input_sample_keys(board_input_poll_state_t *poll)
     _board_input_sample_power(poll, now);
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+static void IRAM_ATTR _board_input_key_isr(void *argument)
+{
+    const gpio_num_t gpio = (gpio_num_t)(intptr_t)argument;
+    BaseType_t wake = pdFALSE;
+    gpio_intr_disable(gpio);
+    taskENTER_CRITICAL_ISR(&s_handler_lock);
+    if (s_key_isr_task)
+    {
+        vTaskNotifyGiveFromISR(s_key_isr_task, &wake);
+    }
+    taskEXIT_CRITICAL_ISR(&s_handler_lock);
+    if (wake)
+    {
+        portYIELD_FROM_ISR();
+    }
+}
+
+static bool _board_input_install_key_irqs(void)
+{
+    const gpio_num_t pins[] = {BOARD_INPUT_HOME_GPIO, BOARD_POWER_KEY_GPIO};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const gpio_num_t pin = pins[i];
+        if (gpio_set_intr_type(pin, GPIO_INTR_LOW_LEVEL) != ESP_OK ||
+                gpio_isr_handler_add(pin, _board_input_key_isr, (void *)(intptr_t)pin) != ESP_OK)
+        {
+            if (i)
+            {
+                gpio_isr_handler_remove(pins[0]);
+            }
+            LOG_W("key IRQ unavailable, polling");
+            return false;
+        }
+        gpio_intr_disable(pin);
+    }
+    return true;
+}
+#endif
+
 static void _board_input_task(void *argument)
 {
     (void)argument;
     board_input_poll_state_t poll = {0};
+
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+    bool irqs = false;
+    bool attempted = false;
+#endif
 
     while (!atomic_load(&s_stop_requested))
     {
@@ -236,11 +284,54 @@ static void _board_input_task(void *argument)
         else
         {
             _board_input_sample_keys(&poll);
-            (void)ulTaskNotifyTake(pdTRUE,
-                                   pdMS_TO_TICKS(BOARD_INPUT_POLL_MS));
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+            /* Touch installs the shared GPIO service before the application
+             * registers for input. Poll until then, including startup holds. */
+            if (!attempted)
+            {
+                taskENTER_CRITICAL(&s_handler_lock);
+                attempted = s_input_cb != NULL;
+                taskEXIT_CRITICAL(&s_handler_lock);
+                if (attempted)
+                {
+                    irqs = _board_input_install_key_irqs();
+                    taskENTER_CRITICAL(&s_handler_lock);
+                    s_key_isr_task = xTaskGetCurrentTaskHandle();
+                    taskEXIT_CRITICAL(&s_handler_lock);
+                }
+            }
+            if (irqs &&
+                    !s_home_state.candidate_active &&
+                    !s_home_state.stable_active &&
+                    !s_power_state.candidate_active &&
+                    !s_power_state.stable_active &&
+                    !poll.power_sample_failed)
+            {
+                gpio_intr_enable(BOARD_INPUT_HOME_GPIO);
+                gpio_intr_enable(BOARD_POWER_KEY_GPIO);
+                (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                gpio_intr_disable(BOARD_INPUT_HOME_GPIO);
+                gpio_intr_disable(BOARD_POWER_KEY_GPIO);
+            }
+            else
+#endif
+            {
+                (void)ulTaskNotifyTake(pdTRUE,
+                                       pdMS_TO_TICKS(BOARD_INPUT_POLL_MS));
+            }
         }
     }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+    taskENTER_CRITICAL(&s_handler_lock);
+    s_key_isr_task = NULL;
+    taskEXIT_CRITICAL(&s_handler_lock);
+    if (irqs)
+    {
+        gpio_isr_handler_remove(BOARD_INPUT_HOME_GPIO);
+        gpio_isr_handler_remove(BOARD_POWER_KEY_GPIO);
+    }
+#endif
     (void)xSemaphoreGive(s_task_stopped);
     /* The owner joins and deletes the task. A timed-out stop retains a valid handle. */
     vTaskSuspend(NULL);

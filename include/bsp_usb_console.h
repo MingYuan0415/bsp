@@ -14,6 +14,9 @@ extern "C" {
  */
 esp_err_t bsp_usb_console_start(void);
 
+/** @brief True while a configured USB host is actively driving the bus. */
+bool bsp_usb_bus_active(void);
+
 /**
  * @brief Admit USB restart requests after runtime startup has completed.
  * Emit the runtime success or failure log next on the calling task. The

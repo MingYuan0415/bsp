@@ -21,4 +21,11 @@ menu "MicroTech Project Config"
 
     config XPOWERS_ESP_IDF_NEW_API
         bool
+    config MOSAICO_LP_WRIST_FILTER
+        bool "Experiment with LP Core filtering of the shared wrist interrupt"
+        depends on BOARD_TYPE_ESPRESSIF_ESP_MOSAICO && ULP_COPROC_TYPE_LP_CORE && !ULP_COPROC_RUN_FROM_HP_MEM
+        default n
+        help
+            Reject short pulses on GPIO2 before waking the main processor.
+            The AI key remains a direct EXT1 wake source.
 endmenu

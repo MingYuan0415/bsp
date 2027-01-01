@@ -16,6 +16,7 @@ set(MT_BOARD_HAL_CAPABILITIES
 )
 set(MT_BOARD_SOURCES
     board_init.c
+    board_sleep.c
     board_camera.c
     board_camera_dvp.c
     board_revision.c
@@ -48,6 +49,7 @@ set(MT_BOARD_PRIVATE_REQUIRES
     esp_driver_i2s
     esp_driver_spi
     esp_driver_ledc
+    ulp
     esp_codec_dev
     esp_blockdev_util
     esp_blockdev

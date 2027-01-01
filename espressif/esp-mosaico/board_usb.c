@@ -39,8 +39,18 @@ static atomic_int s_requested;
 static atomic_bool s_ready;
 static atomic_bool s_rom;
 static atomic_bool s_shutdown;
+static _Atomic(TaskHandle_t) s_task;
 static esp_err_t (*s_request)(bool download);
 static _Atomic(vprintf_like_t) s_previous;
+
+static void _usb_notify(void)
+{
+    const TaskHandle_t task = atomic_load(&s_task);
+    if (task != NULL)
+    {
+        xTaskNotifyGive(task);
+    }
+}
 
 /* Preserve the beginning of boot even when Windows or usbipd is still
  * enumerating. Producers never wait for the host or call the CDC stack. */
@@ -74,12 +84,13 @@ static void _usb_event(tinyusb_event_t *event, void *arg)
 {
     (void)arg;
     if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED ||
-            event->id == TINYUSB_EVENT_SUSPENDED)
+            event->id == TINYUSB_EVENT_SUSPENDED || event->id == TINYUSB_EVENT_RESUMED)
     {
         s_sequence = (board_usb_sequence_t)
         {
             0
         };
+        _usb_notify();
     }
 }
 
@@ -100,6 +111,7 @@ static void _usb_line(int itf, cdcacm_event_t *event)
     {
         atomic_store(&s_requested, USB_REQUEST_DOWNLOAD);
     }
+    _usb_notify();
 }
 
 static void _usb_rx(int itf, cdcacm_event_t *event)
@@ -116,6 +128,7 @@ static void _usb_rx(int itf, cdcacm_event_t *event)
             {
                 int expected = USB_REQUEST_NONE;
                 atomic_compare_exchange_strong(&s_requested, &expected, USB_REQUEST_RESTART);
+                _usb_notify();
             }
         }
     }
@@ -144,6 +157,12 @@ void bsp_usb_restart_for_download(void)
     esp_restart();
 }
 
+bool bsp_usb_bus_active(void)
+{
+    /* DTR can be low while the host still owns an active CDC interface. */
+    return tud_inited() && tud_ready();
+}
+
 void bsp_usb_console_ready(esp_err_t (*request)(bool download))
 {
     /* The next log from the boot task carries the runtime outcome. Other
@@ -154,11 +173,13 @@ void bsp_usb_console_ready(esp_err_t (*request)(bool download))
     taskEXIT_CRITICAL(&s_lock);
     s_request = request;
     atomic_store(&s_ready, true);
+    _usb_notify();
 }
 
 static void _usb_pump(void *arg)
 {
     (void)arg;
+    atomic_store(&s_task, xTaskGetCurrentTaskHandle());
     while (!atomic_load(&s_shutdown))
     {
         const usb_request_t request = atomic_load(&s_ready) ?
@@ -185,7 +206,7 @@ static void _usb_pump(void *arg)
         }
         if (!tud_cdc_n_connected(USB_CDC))
         {
-            vTaskDelay(pdMS_TO_TICKS(30));
+            (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
         const uint8_t *data = NULL;
@@ -206,6 +227,7 @@ static void _usb_pump(void *arg)
         }
         vTaskDelay(pdMS_TO_TICKS(count ? 2 : 15));
     }
+    atomic_store(&s_task, NULL);
     vTaskDelete(NULL);
 }
 
