@@ -164,11 +164,12 @@ BQ27220 驱动逐项检查标准命令的返回结果。当电流为正且 Batte
 
 [V1.0](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide_v1.0.html)
 和 [V1.2](https://docs.espressif.com/projects/esp-dev-kits/zh_CN/latest/esp32s31/esp-mosaico/user_guide.html)
-均声明 `gauge_design_mah = 65`。BSP 在采样前确认电池存在并核对电量计型号。
-识别到 TI 的 3000 mAh 出厂参数或[乐鑫的 80 mAh 临时参数](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/master/components/esp-mosaico-bsp/onboard/battery.c)时，
-在 BQ27220 的 RAM 中将设计容量和初始满充容量设为 65 mAh 并回读校验。接近满充的学习窗口为 5 mAh。
-设计容量已匹配时，主机重启会保留学习到的满充容量。电量计断电后，下次主板启动会重新检查。
-未知配置保留原容量值。更新不改动放电曲线、充电器或 OTP。参见
+均声明 `gauge_design_mah = 65`。BSP 启动时确认电池存在，核对电量计型号和当前 CEDV 配置。
+对于 TI 的 3000 mAh 出厂配置、乐鑫的 80 mAh 临时配置及两者衍生的旧版 65 mAh 配置，
+BSP 在 BQ27220 的 RAM 中应用[乐鑫的电芯标定参数](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/6f4feff37dc2b789b8554536d6377999783ce1dc/components/esp-mosaico-bsp/onboard/battery.c)，
+包括固定放电截止阈值、开路电压曲线、电流阈值、6 mAh 的近满充学习窗口和 75 mAh 的初始满充容量（FCC）。
+BSP 逐块回读校验，最后一起提交配置字、FCC 和 65 mAh 设计容量。
+使用标定配置后，主机重启会保留学习到的 FCC，值为零或超过初始 FCC 时重新初始化。遇到未知配置则跳过。参见
 [TI SLUUBD4A](https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf) 第 1.1、3 和 6.1 节。
 
 可选的 `read_gauge` 按字返回剩余、满充与设计容量（mAh）、

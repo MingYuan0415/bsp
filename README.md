@@ -247,16 +247,17 @@ battery reports −1 percent.
 
 The [V1.0](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide_v1.0.html)
 and [V1.2](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html)
-boards declare `gauge_design_mah = 65`. Before sampling, the BSP checks the
-cell and gauge identity. For the 3000 mAh TI default and the
-[80 mAh Espressif interim profile](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/master/components/esp-mosaico-bsp/onboard/battery.c),
-it initializes the design and full capacities to 65 mAh in BQ27220 RAM
-and checks the readback. The near-full learning window is 5 mAh.
-A matching design capacity preserves the learned full capacity across
-host resets. After a gauge power loss, the next board startup checks the
-profile again. Unknown profiles keep their capacity values. The update
-leaves the discharge curve, charger and OTP untouched. See
-[TI SLUUBD4A](https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf), sections 1.1, 3 and 6.1.
+boards declare `gauge_design_mah = 65`. At startup the BSP checks the cell,
+gauge identity and active CEDV profile. It migrates the 3000 mAh TI default,
+the 80 mAh interim profile and their earlier 65 mAh variants in BQ27220 RAM.
+The [Espressif cell characterization](https://github.com/esp-mosaico/esp-mosaico-bsp/blob/6f4feff37dc2b789b8554536d6377999783ce1dc/components/esp-mosaico-bsp/onboard/battery.c)
+provides the fixed discharge thresholds, open-circuit voltage curve, current
+thresholds, 6 mAh near-full window and 75 mAh initial full charge capacity (FCC).
+The BSP verifies each block and commits the configuration, FCC and 65 mAh
+design capacity together last. The calibrated profile retains learned FCC
+across host resets unless it is zero or exceeds the initial FCC. Unknown
+profiles are skipped. See [TI SLUUBD4A](https://www.ti.com/lit/ug/sluubd4/sluubd4.pdf),
+sections 1.1, 3 and 6.1.
 
 The optional `read_gauge` returns per-word readings of remaining, full and design
 capacity in mAh, signed average current and power, time to empty and full,

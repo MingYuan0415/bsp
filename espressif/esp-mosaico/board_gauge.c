@@ -44,12 +44,19 @@
 #define BQ_EXIT_CFG 0x0092U
 #define BQ_STATUS_POLL_MS 500U
 #define BQ_SETTLE_MS 10U
+#define BQ_DM_TAPER 0x9201U
+#define BQ_DM_CURRENT_THRESHOLDS 0x9228U
 #define BQ_DM_NEAR_FULL 0x926bU
 #define BQ_DM_PROFILE 0x929aU
-#define BQ_DM_FCC 0x929dU
+#define BQ_DM_CONFIG 0x929bU
+#define BQ_DM_FIXED_EDV 0x92b4U
 #define BQ_FACTORY_MAH 3000U
 #define BQ_INTERIM_MAH 80U
-#define BQ_NEAR_FULL_MAH 5U
+#define BQ_INITIAL_FCC_MAH 75U
+#define BQ_NEAR_FULL_MAH 6U
+/* Fixed EDV, independent charger, synchronize RM at termination and limit FCC learning. */
+#define BQ_CEDV_CONFIG 0x0d33U
+#define BQ_BE16(value) ((value) >> 8), ((value) & 0xffU)
 
 static i2c_master_dev_handle_t s_gauge;
 static bool s_waiting_for_fcc;
@@ -133,13 +140,13 @@ esp_err_t board_gauge_read_metric(bsp_gauge_metric_t metric, int32_t *value)
     }
     /* If the new design word appeared before the first FCC update, withhold
      * a match until a later gauge pass confirms the initial capacity. */
-    if (s_waiting_for_fcc && word == BOARD_GAUGE_DESIGN_MAH)
+    if (s_waiting_for_fcc)
     {
-        if (metric == BSP_GAUGE_FULL_MAH)
+        if (metric == BSP_GAUGE_FULL_MAH && word == BQ_INITIAL_FCC_MAH)
         {
             s_waiting_for_fcc = false;
         }
-        else if (metric == BSP_GAUGE_DESIGN_MAH)
+        else if (metric == BSP_GAUGE_DESIGN_MAH && word == BOARD_GAUGE_DESIGN_MAH)
         {
             return ESP_ERR_INVALID_RESPONSE;
         }
@@ -331,10 +338,15 @@ static uint16_t _gauge_be16(const uint8_t *data)
     return (uint16_t)data[0] << 8 | data[1];
 }
 
-/* Only profile 1 of the stock TI gauge and the Espressif interim profile
- * are known. A pre-existing 5 mAh window also allows recovery after a reset
- * between the near-full and capacity commits. */
-static esp_err_t _gauge_check_source(uint16_t design, bool *set_window)
+/* FCC_LIMIT caps learning at design capacity, below the initial FCC. */
+static bool _gauge_valid_fcc(uint16_t full)
+{
+    return full > 0 && full <= BQ_INITIAL_FCC_MAH;
+}
+
+/* Early firmware changed only the capacities and learning window. Both the
+ * TI and Espressif interim configurations can therefore report 65 mAh. */
+static esp_err_t _gauge_check_profile(uint16_t design, bool *program)
 {
     uint8_t block[BQ_MAC_DATA_BYTES];
     esp_err_t err = _gauge_mac_read(BQ_DM_PROFILE, block, sizeof(block));
@@ -343,8 +355,12 @@ static esp_err_t _gauge_check_source(uint16_t design, bool *set_window)
         return err;
     }
     const uint16_t config = _gauge_be16(block + 1);
-    const bool factory = design == BQ_FACTORY_MAH;
-    if (block[0] != 0 || config != (factory ? 0x102aU : 0x0d11U) || _gauge_be16(block + 5) != design)
+    uint16_t full = _gauge_be16(block + 3);
+    const bool board = design == BOARD_GAUGE_DESIGN_MAH;
+    const bool factory = config == 0x102aU && (design == BQ_FACTORY_MAH || board);
+    const bool interim = config == 0x0d11U && (design == BQ_INTERIM_MAH || board);
+    const bool current = config == BQ_CEDV_CONFIG && board;
+    if (block[0] != 0 || _gauge_be16(block + 5) != design || !(factory || interim || current))
     {
         LOG_W("BQ27220 unknown profile id=%u config=0x%04x design=%u", block[0], config,
               _gauge_be16(block + 5));
@@ -356,23 +372,47 @@ static esp_err_t _gauge_check_source(uint16_t design, bool *set_window)
         return err;
     }
     const uint16_t near_full = _gauge_be16(block);
-    *set_window = factory && near_full == 200;
-    if (_gauge_be16(block + 2) || (!*set_window && near_full != BQ_NEAR_FULL_MAH))
+    /* A reset before the final commit can leave a newer window in place. */
+    const bool old_window = (design == BQ_FACTORY_MAH && near_full == 200) ||
+                            (!current && near_full == 5);
+    if (_gauge_be16(block + 2) || (!old_window && near_full != BQ_NEAR_FULL_MAH))
     {
         LOG_W("BQ27220 unknown window=%u reserve=%u", near_full, _gauge_be16(block + 2));
         return ESP_ERR_NOT_SUPPORTED;
     }
+    /* RAM can be correct before the live FCC used to compute SOC catches
+     * up. Give CEDV time to refresh before deciding to reinitialize. */
+    if (current && _gauge_valid_fcc(full))
+    {
+        for (unsigned attempt = 0; attempt < 4; ++attempt)
+        {
+            if (attempt)
+            {
+                vTaskDelay(pdMS_TO_TICKS(BQ_STATUS_POLL_MS) + 1);
+            }
+            err = _gauge_word(BQ_FULL_MAH, &full);
+            if (err != ESP_OK || full == UINT16_MAX)
+            {
+                return err == ESP_OK ? ESP_ERR_INVALID_RESPONSE : err;
+            }
+            if (_gauge_valid_fcc(full))
+            {
+                break;
+            }
+        }
+    }
+    *program = !current || !_gauge_valid_fcc(full);
+    LOG_I("BQ27220 config=0x%04x design=%umAh FCC=%umAh %s", config, design, full,
+          *program ? "updating" : "retained");
     return ESP_OK;
 }
 
 /* Stage big-endian RAM words, commit just those bytes with MACDataSum and
  * MACDataLen, then check the gauge's own copy before changing more fields. */
-static esp_err_t _gauge_write_capacity(uint16_t address, uint16_t mah)
+static esp_err_t _gauge_write_block(uint16_t address, const uint8_t *data, size_t size)
 {
-    const uint8_t hi = mah >> 8;
-    const uint8_t lo = (uint8_t)mah;
-    const uint8_t request[] = {BQ_MAC, (uint8_t)address, address >> 8, hi, lo, hi, lo};
-    const size_t size = address == BQ_DM_FCC ? 4 : 2;
+    uint8_t request[BQ_MAC_DATA_BYTES + 3] = {BQ_MAC, (uint8_t)address, address >> 8};
+    memcpy(request + 3, data, size);
     esp_err_t err = i2c_master_transmit(s_gauge, request, size + 3, BQ_TIMEOUT_MS);
     if (err != ESP_OK)
     {
@@ -388,7 +428,7 @@ static esp_err_t _gauge_write_capacity(uint16_t address, uint16_t mah)
     }
     uint8_t block[BQ_MAC_DATA_BYTES];
     err = _gauge_mac_read(address, block, sizeof(block));
-    if (err == ESP_OK && memcmp(block, request + 3, size) != 0)
+    if (err == ESP_OK && memcmp(block, data, size) != 0)
     {
         LOG_W("BQ27220 RAM readback failed at 0x%04x", address);
         return ESP_ERR_INVALID_RESPONSE;
@@ -396,8 +436,25 @@ static esp_err_t _gauge_write_capacity(uint16_t address, uint16_t mah)
     return err;
 }
 
-static esp_err_t _gauge_program_capacity(uint16_t status, bool set_window)
+static esp_err_t _gauge_program_profile(uint16_t status)
 {
+    /* ESP-Mosaico BSP 6f4feff, onboard/battery.c: DHDC 501220 cell.
+     * The fixed thresholds each include a one-second hold. The remaining
+     * words are open-circuit mV at 0..100% depth of discharge in 10% steps. */
+    static const uint8_t taper[] = {BQ_BE16(10)};
+    static const uint8_t thresholds[] = {BQ_BE16(10), BQ_BE16(10), BQ_BE16(5)};
+    static const uint8_t window[] = {BQ_BE16(BQ_NEAR_FULL_MAH)};
+    static const uint8_t curve[] =
+    {
+        BQ_BE16(3300), 1, BQ_BE16(3466), 1, BQ_BE16(3552), 1,
+        BQ_BE16(4191), BQ_BE16(4065), BQ_BE16(3971), BQ_BE16(3902),
+        BQ_BE16(3842), BQ_BE16(3794), BQ_BE16(3755), BQ_BE16(3726),
+        BQ_BE16(3695), BQ_BE16(3653), BQ_BE16(3357),
+    };
+    static const uint8_t profile[] =
+    {
+        BQ_BE16(BQ_CEDV_CONFIG), BQ_BE16(BQ_INITIAL_FCC_MAH), BQ_BE16(BOARD_GAUGE_DESIGN_MAH),
+    };
     bool capacity_attempted = false;
     esp_err_t err = _gauge_access(&status, BQ_SEC_FULL);
     if (err != ESP_OK)
@@ -412,24 +469,30 @@ static esp_err_t _gauge_program_capacity(uint16_t status, bool set_window)
         goto exit;
     }
     err = _gauge_wait_status(BQ_CFGUPDATE | BQ_SEC_MASK, BQ_CFGUPDATE | BQ_SEC_FULL, &status);
-    if (err != ESP_OK)
+    if (err == ESP_OK)
     {
-        goto exit;
+        err = _gauge_write_block(BQ_DM_TAPER, taper, sizeof(taper));
     }
-    if (set_window)
+    if (err == ESP_OK)
     {
-        /* The factory 200 mAh learning window exceeds the entire cell. */
-        err = _gauge_write_capacity(BQ_DM_NEAR_FULL, BQ_NEAR_FULL_MAH);
-        if (err != ESP_OK)
-        {
-            goto exit;
-        }
+        err = _gauge_write_block(BQ_DM_CURRENT_THRESHOLDS, thresholds, sizeof(thresholds));
     }
-    /* The initial learned FCC and design capacity are contiguous. Change
-     * them in one transaction so a restart cannot see only one new word. */
-    capacity_attempted = true;
-    s_waiting_for_fcc = true;
-    err = _gauge_write_capacity(BQ_DM_FCC, BOARD_GAUGE_DESIGN_MAH);
+    if (err == ESP_OK)
+    {
+        err = _gauge_write_block(BQ_DM_NEAR_FULL, window, sizeof(window));
+    }
+    if (err == ESP_OK)
+    {
+        err = _gauge_write_block(BQ_DM_FIXED_EDV, curve, sizeof(curve));
+    }
+    if (err == ESP_OK)
+    {
+        /* Publish the configuration and both capacities together, last.
+         * Earlier interruptions leave a recognizable source for retry. */
+        capacity_attempted = true;
+        s_waiting_for_fcc = true;
+        err = _gauge_write_block(BQ_DM_CONFIG, profile, sizeof(profile));
+    }
 
 exit:
     /* Even a failed ENTER transfer can have reached the gauge. */
@@ -461,7 +524,7 @@ static esp_err_t _gauge_verify_capacity(uint16_t previous)
         {
             return err;
         }
-        if (design == BOARD_GAUGE_DESIGN_MAH && full == BOARD_GAUGE_DESIGN_MAH)
+        if (design == BOARD_GAUGE_DESIGN_MAH && full == BQ_INITIAL_FCC_MAH)
         {
             s_waiting_for_fcc = false;
             LOG_I("BQ27220 RAM design=%u->%umAh FCC=%umAh", previous, design, full);
@@ -505,7 +568,7 @@ esp_err_t board_gauge_configure_capacity(void)
     }
 
     uint16_t cell, design = 0;
-    bool set_window = false;
+    bool program = false;
     bool seal = (status & BQ_SEC_MASK) == BQ_SEC_FULL;
     if (interrupted)
     {
@@ -533,13 +596,7 @@ esp_err_t board_gauge_configure_capacity(void)
     {
         goto exit;
     }
-    if (design == BOARD_GAUGE_DESIGN_MAH)
-    {
-        /* FCC is learned. A normal host reboot must never reset it. */
-        LOG_I("BQ27220 design=%umAh retained", design);
-        goto exit;
-    }
-    if (design != BQ_FACTORY_MAH && design != BQ_INTERIM_MAH)
+    if (design != BQ_FACTORY_MAH && design != BQ_INTERIM_MAH && design != BOARD_GAUGE_DESIGN_MAH)
     {
         err = ESP_ERR_NOT_SUPPORTED;
         goto exit;
@@ -553,11 +610,11 @@ esp_err_t board_gauge_configure_capacity(void)
             goto exit;
         }
     }
-    err = _gauge_check_source(design, &set_window);
-    if (err == ESP_OK)
+    err = _gauge_check_profile(design, &program);
+    if (err == ESP_OK && program)
     {
         seal = true;
-        err = _gauge_program_capacity(status, set_window);
+        err = _gauge_program_profile(status);
     }
 
 exit:
@@ -573,7 +630,7 @@ exit:
             }
         }
     }
-    if (err == ESP_OK && design != BOARD_GAUGE_DESIGN_MAH)
+    if (err == ESP_OK && program)
     {
         err = _gauge_verify_capacity(design);
     }

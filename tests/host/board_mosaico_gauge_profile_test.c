@@ -13,7 +13,11 @@ typedef struct mock_gauge
     uint16_t id;
     /* Only model page 0x92. Staged data becomes visible at a valid commit. */
     uint8_t ram[256];
-    uint16_t staged;
+    uint16_t staged_addr;
+    uint8_t staged_sum;
+    unsigned staged_len;
+    uint8_t staged[31];
+    unsigned write_index;
     uint16_t mac;
     unsigned control_index;
     unsigned elapsed;
@@ -37,7 +41,7 @@ typedef struct mock_gauge
     uint16_t commit_timeout;
     unsigned stale_fcc;
     bool reject_enter;
-    bool corrupt_readback;
+    uint16_t corrupt_readback;
     bool wrong_design;
     bool fault_exit;
     bool fault_seal;
@@ -76,6 +80,33 @@ static uint8_t _mock_sum(const uint8_t *buf, unsigned count)
     }
     return (uint8_t)(0xffU - sum);
 }
+
+static void _mock_profile(uint16_t config, uint16_t design, uint16_t fcc, uint8_t window)
+{
+    _mock_reset();
+    s_mock.design = design;
+    s_mock.fcc = fcc;
+    s_mock.ram[0x6c] = window;
+    s_mock.ram[0x9b] = (uint8_t)(config >> 8);
+    s_mock.ram[0x9c] = (uint8_t)config;
+    s_mock.ram[0x9d] = (uint8_t)(fcc >> 8);
+    s_mock.ram[0x9e] = (uint8_t)fcc;
+    s_mock.ram[0x9f] = (uint8_t)(design >> 8);
+    s_mock.ram[0xa0] = (uint8_t)design;
+}
+
+static const struct
+{
+    uint16_t addr;
+    uint8_t len;
+} s_profile_writes[] =
+{
+    {0x9201, 2},
+    {0x9228, 6},
+    {0x926b, 2},
+    {0x92b4, 31},
+    {0x929b, 6},
+};
 
 static esp_err_t _mock_control(uint16_t command);
 
@@ -123,7 +154,7 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *out
     }
     if (out[0] == 0x3e && out_size == 3)
     {
-        assert(word == 1 || word == 0x929a || word == 0x926b || word == 0x929d);
+        assert(word == 1 || word == 0x929a || word == 0x926b || word == s_mock.staged_addr);
         assert(word == 1 || (s_mock.opstatus & 6) != 6);
         s_mock.mac = word;
         return ESP_OK;
@@ -131,42 +162,35 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *out
     assert((s_mock.opstatus & 0x406) == 0x402);
     if (out[0] == 0x3e)
     {
-        static const uint8_t window[] = {0x3e, 0x6b, 0x92, 0, 5};
-        static const uint8_t capacities[] = {0x3e, 0x9d, 0x92, 0, 65, 0, 65};
-        assert(!s_mock.staged);
+        assert(s_mock.staged_len == 0);
+        assert(s_mock.write_index < sizeof(s_profile_writes) / sizeof(s_profile_writes[0]));
+        const unsigned len = s_profile_writes[s_mock.write_index].len;
+        assert(word == s_profile_writes[s_mock.write_index].addr);
+        assert(out_size == len + 3 && len <= sizeof(s_mock.staged));
+        s_mock.staged_addr = word;
+        s_mock.staged_sum = _mock_sum(out + 1, len + 2);
+        s_mock.staged_len = len;
+        memcpy(s_mock.staged, out + 3, len);
         if (word == 0x926b)
         {
-            assert(out_size == sizeof(window) && memcmp(out, window, sizeof(window)) == 0);
-            assert(_mock_ram_word(0x926b) == 200);
             ++s_mock.nearfull_writes;
         }
-        else
-        {
-            assert(out_size == sizeof(capacities) && memcmp(out, capacities, sizeof(capacities)) == 0);
-            assert(_mock_ram_word(0x926b) == 5 && _mock_ram_word(0x926d) == 0);
-        }
-        s_mock.staged = word;
         ++s_mock.mac_writes;
         return ESP_OK;
     }
-    assert(out[0] == 0x60 && out_size == 3 && s_mock.staged);
-    assert(word == (s_mock.staged == 0x926b ? 0x06fd : 0x084e));
-    const uint16_t staged = s_mock.staged;
-    s_mock.staged = 0;
+    assert(out[0] == 0x60 && out_size == 3 && s_mock.staged_len);
+    assert(out[2] == s_mock.staged_len + 4);
+    assert(out[1] == s_mock.staged_sum);
+    const uint16_t staged = s_mock.staged_addr;
+    const unsigned len = s_mock.staged_len;
+    s_mock.staged_len = 0;
     if (s_mock.commit_timeout == staged)
     {
         s_mock.commit_timeout = 0;
         return ESP_ERR_TIMEOUT;
     }
-    if (staged == 0x926b)
-    {
-        s_mock.ram[0x6c] = 5;
-    }
-    else
-    {
-        s_mock.ram[0x9d] = s_mock.ram[0x9f] = 0;
-        s_mock.ram[0x9e] = s_mock.ram[0xa0] = 65;
-    }
+    memcpy(s_mock.ram + (staged - 0x9200), s_mock.staged, len);
+    ++s_mock.write_index;
     return ESP_OK;
 }
 
@@ -205,7 +229,7 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
             assert(s_mock.mac >= 0x9200 && s_mock.mac <= 0x92e0);
             memcpy(in + 2, s_mock.ram + (s_mock.mac - 0x9200), 32);
             in[35] = 36;
-            if (s_mock.corrupt_readback && s_mock.mac == 0x929d)
+            if (s_mock.corrupt_readback == s_mock.mac && (s_mock.opstatus & 0x400))
             {
                 in[2] ^= 1;
             }
@@ -263,6 +287,7 @@ static esp_err_t _mock_control(uint16_t command)
     {
         assert((s_mock.opstatus & 0x406) == 2);
         s_mock.enter_time = s_mock.elapsed;
+        s_mock.write_index = 0;
         if (!s_mock.reject_enter)
         {
             s_mock.opstatus |= 0x400;
@@ -279,7 +304,7 @@ static esp_err_t _mock_control(uint16_t command)
             return ESP_ERR_TIMEOUT;
         }
         s_mock.opstatus &= ~0x400U;
-        s_mock.staged = 0;
+        s_mock.staged_len = 0;
         ++s_mock.cfg_exits;
         if (command == 0x91)
         {
@@ -317,6 +342,7 @@ static esp_err_t _mock_control(uint16_t command)
 
 static void _mock_attach(void)
 {
+    s_mock.fcc_reads = 0;
     assert(!s_device && board_gauge_init(&s_bus) == ESP_OK && s_device);
 }
 
@@ -325,41 +351,88 @@ static void _mock_detach(void)
     assert(board_gauge_deinit() == ESP_OK && !s_device);
 }
 
+static void _assert_new_profile(void)
+{
+    static const uint16_t dod[] = {4191, 4065, 3971, 3902, 3842, 3794, 3755, 3726, 3695, 3653, 3357};
+    assert(_mock_ram_word(0x9201) == 10);
+    assert(_mock_ram_word(0x9228) == 10 && _mock_ram_word(0x922a) == 10 && _mock_ram_word(0x922c) == 5);
+    assert(_mock_ram_word(0x926b) == 6 && _mock_ram_word(0x926d) == 0);
+    assert(_mock_ram_word(0x92b4) == 3300 && s_mock.ram[0xb6] == 1);
+    assert(_mock_ram_word(0x92b7) == 3466 && s_mock.ram[0xb9] == 1);
+    assert(_mock_ram_word(0x92ba) == 3552 && s_mock.ram[0xbc] == 1);
+    for (unsigned i = 0; i < sizeof(dod) / sizeof(dod[0]); ++i)
+    {
+        assert(_mock_ram_word(0x92bd + 2 * i) == dod[i]);
+    }
+    assert(_mock_ram_word(0x929b) == 0x0d33);
+    assert(_mock_ram_word(0x929d) == 75 && _mock_ram_word(0x929f) == 65);
+    assert(s_mock.ram[0x9a] == 0);
+}
+
 static void test_stock_profile_and_retained_learned_fcc(void)
 {
     _mock_reset();
     _mock_attach();
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.design == 65 && _mock_ram_word(0x929d) == 65);
-    assert(_mock_ram_word(0x929f) == 65 && s_mock.reinits == 1);
-    assert(s_mock.nearfull_writes == 1 && s_mock.mac_writes == 2);
+    _assert_new_profile();
+    assert(s_mock.design == 65 && s_mock.fcc == 75 && s_mock.reinits == 1);
+    assert(s_mock.mac_writes == 5 && s_mock.nearfull_writes == 1);
     assert(s_mock.cfg_enters == 1 && s_mock.cfg_exits == 1);
     assert(s_mock.seals == 1 && (s_mock.opstatus & 0x406U) == 6);
     _mock_detach();
 
-    _mock_reset();
-    s_mock.design = 65;
-    s_mock.fcc = 61;
+    _mock_profile(0x0d33, 65, 61, 6);
+    s_mock.stale_fcc = 2;
     _mock_attach();
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.fcc == 61 && s_mock.ctl_writes == 0 && s_mock.mac_writes == 0);
-    assert(s_mock.cfg_enters == 0 && s_mock.elapsed < 10);
+    assert(s_mock.design == 65 && s_mock.fcc == 61);
+    assert(s_mock.mac_writes == 0 && s_mock.cfg_enters == 0);
+    assert(_mock_ram_word(0x929d) == 61 && s_mock.fcc_reads == 3);
+    assert(s_mock.seals == 1 && (s_mock.opstatus & 0x406U) == 6);
+    _mock_detach();
+
+    /* A good RAM seed must not hide a persistently wrong live FCC. */
+    _mock_profile(0x0d33, 65, 75, 6);
+    s_mock.fcc = 100;
+    _mock_attach();
+    assert(board_gauge_configure_capacity() == ESP_OK);
+    _assert_new_profile();
+    assert(s_mock.design == 65 && s_mock.fcc == 75 && s_mock.mac_writes == 5);
+    assert(s_mock.cfg_enters == 1 && s_mock.reinits == 1);
     _mock_detach();
 }
 
-static void test_interim_profile_skips_nearfull_window(void)
+static void test_old_profile_migration(void)
 {
-    _mock_reset();
-    s_mock.ram[0x9b] = 0x0d;
-    s_mock.ram[0x9c] = 0x11;
-    s_mock.ram[0x6c] = 5;
-    s_mock.design = s_mock.fcc = 80;
-    s_mock.ram[0x9d] = s_mock.ram[0x9f] = 0;
-    s_mock.ram[0x9e] = s_mock.ram[0xa0] = 80;
-    _mock_attach();
-    assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.design == 65 && s_mock.nearfull_writes == 0 && _mock_ram_word(0x926b) == 5);
-    _mock_detach();
+    static const struct
+    {
+        uint16_t config;
+        uint16_t design;
+        uint16_t fcc;
+        uint8_t window;
+    } cases[] =
+    {
+        {0x102a, 3000, 3000, 5},
+        {0x0d11, 80, 80, 5},
+        {0x0d11, 80, 80, 6},
+        {0x102a, 65, 100, 5},
+        {0x0d11, 65, 100, 5},
+        {0x102a, 65, 65, 6},
+        {0x0d33, 65, 100, 6},
+        {0x0d33, 65, 0, 6},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        _mock_profile(cases[i].config, cases[i].design, cases[i].fcc, cases[i].window);
+        _mock_attach();
+        assert(board_gauge_configure_capacity() == ESP_OK);
+        _assert_new_profile();
+        assert(s_mock.design == 65 && s_mock.fcc == 75 && s_mock.reinits == 1);
+        assert(s_mock.mac_writes == 5 && s_mock.nearfull_writes == 1);
+        assert(s_mock.cfg_enters == 1 && s_mock.cfg_exits == 1);
+        assert(s_mock.seals == 1 && (s_mock.opstatus & 0x406U) == 6);
+        _mock_detach();
+    }
 }
 
 static void test_delayed_fcc_after_reinit(void)
@@ -368,7 +441,9 @@ static void test_delayed_fcc_after_reinit(void)
     s_mock.stale_fcc = 2;
     _mock_attach();
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.fcc_reads == 3 && s_mock.reinits == 1 && s_mock.mac_writes == 2);
+    _assert_new_profile();
+    assert(s_mock.fcc_reads == 3 && s_mock.reinits == 1 && s_mock.mac_writes == 5);
+    assert(s_mock.fcc == 75);
     _mock_detach();
 
     _mock_reset();
@@ -381,35 +456,46 @@ static void test_delayed_fcc_after_reinit(void)
     assert(board_gauge_read_metric(BSP_GAUGE_FULL_MAH, &value) == ESP_OK && value == 3000);
     assert(board_gauge_read_metric(BSP_GAUGE_DESIGN_MAH, &value) == ESP_ERR_INVALID_RESPONSE);
     vTaskDelay(500);
-    assert(board_gauge_read_metric(BSP_GAUGE_FULL_MAH, &value) == ESP_OK && value == 65);
+    assert(board_gauge_read_metric(BSP_GAUGE_FULL_MAH, &value) == ESP_OK && value == 75);
     assert(board_gauge_read_metric(BSP_GAUGE_DESIGN_MAH, &value) == ESP_OK && value == 65);
-    assert(s_mock.mac_writes == 2);
+    assert(s_mock.mac_writes == 5);
     _mock_detach();
 }
 
 static void test_rejected_states_never_enter_config(void)
 {
-    _mock_reset();
-    s_mock.design = 120;
+    _mock_profile(0x102a, 120, 3000, 200);
     _mock_attach();
-    assert(board_gauge_configure_capacity() != ESP_OK && s_mock.cfg_enters == 0);
+    assert(board_gauge_configure_capacity() != ESP_OK);
+    assert(s_mock.cfg_enters == 0 && s_mock.mac_writes == 0);
     _mock_detach();
 
     _mock_reset();
     s_mock.batt = 0;
     _mock_attach();
-    assert(board_gauge_configure_capacity() != ESP_OK && s_mock.cfg_enters == 0);
+    assert(board_gauge_configure_capacity() != ESP_OK);
+    assert(s_mock.cfg_enters == 0 && s_mock.mac_writes == 0);
     _mock_detach();
 
     _mock_reset();
     s_mock.ram[0x9a] = 0xee;
     _mock_attach();
-    assert(board_gauge_configure_capacity() != ESP_OK && s_mock.cfg_enters == 0);
-    assert(s_mock.seals == 1);
+    assert(board_gauge_configure_capacity() != ESP_OK);
+    assert(s_mock.cfg_enters == 0 && s_mock.mac_writes == 0 && s_mock.seals == 1);
+    _mock_detach();
+
     _mock_reset();
     s_mock.opstatus = 0x24;
     s_mock.ram[0x9c] ^= 1;
-    assert(board_gauge_configure_capacity() == ESP_ERR_NOT_SUPPORTED && !s_mock.ctl_writes);
+    _mock_attach();
+    assert(board_gauge_configure_capacity() == ESP_ERR_NOT_SUPPORTED);
+    assert(!s_mock.ctl_writes && !s_mock.mac_writes);
+    _mock_detach();
+
+    _mock_profile(0x0d32, 65, 61, 6);
+    _mock_attach();
+    assert(board_gauge_configure_capacity() == ESP_ERR_NOT_SUPPORTED);
+    assert(!s_mock.cfg_enters && !s_mock.mac_writes);
     _mock_detach();
 }
 
@@ -449,7 +535,9 @@ static void test_gauge_initialization(void)
     _mock_attach();
     _mock_reset();
     s_mock.init_busy = 2;
-    assert(board_gauge_configure_capacity() == ESP_OK && s_mock.design == 65);
+    assert(board_gauge_configure_capacity() == ESP_OK);
+    _assert_new_profile();
+    assert(s_mock.design == 65 && s_mock.fcc == 75);
     _mock_reset();
     s_mock.opstatus = 0x06;
     assert(board_gauge_configure_capacity() == ESP_ERR_TIMEOUT && !s_mock.ctl_writes);
@@ -466,15 +554,20 @@ static void test_commit_timeout_recovers_on_retry(void)
     s_mock.commit_timeout = 0x926b;
     assert(board_gauge_configure_capacity() == ESP_ERR_TIMEOUT);
     assert(s_mock.design == 3000 && !s_mock.reinits && s_mock.cfg_exits == 1 && s_mock.seals == 1);
-    assert(_mock_ram_word(0x926b) == 200 && s_mock.mac_writes == 1);
+    assert(_mock_ram_word(0x926b) == 200 && s_mock.mac_writes == 3);
+    assert(s_mock.nearfull_writes == 1);
 
     _mock_reset();
-    s_mock.commit_timeout = 0x929d;
+    s_mock.commit_timeout = 0x929b;
     assert(board_gauge_configure_capacity() == ESP_ERR_TIMEOUT);
     assert((s_mock.opstatus & 0x400U) == 0 && (s_mock.opstatus & 0x0fU) == 6);
-    assert(s_mock.design == 3000 && _mock_ram_word(0x926b) == 5);
+    assert(s_mock.design == 3000 && _mock_ram_word(0x926b) == 6);
+    assert(_mock_ram_word(0x929b) == 0x102a && s_mock.mac_writes == 5);
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.design == 65 && s_mock.nearfull_writes == 1 && (s_mock.opstatus & 0x400U) == 0);
+    _assert_new_profile();
+    assert(s_mock.design == 65 && s_mock.fcc == 75);
+    assert(s_mock.mac_writes == 10 && s_mock.nearfull_writes == 2);
+    assert((s_mock.opstatus & 0x400U) == 0);
     _mock_detach();
 }
 
@@ -486,10 +579,14 @@ static void test_config_cleanup_and_readback(void)
     assert(board_gauge_configure_capacity() == ESP_ERR_TIMEOUT);
     assert(!s_mock.mac_writes && s_mock.cfg_exits == 1 && s_mock.seals == 1);
 
-    _mock_reset();
-    s_mock.corrupt_readback = true;
-    assert(board_gauge_configure_capacity() == ESP_ERR_INVALID_RESPONSE);
-    assert(s_mock.cfg_exits == 1 && s_mock.seals == 1);
+    for (unsigned i = 0; i < sizeof(s_profile_writes) / sizeof(s_profile_writes[0]); ++i)
+    {
+        _mock_reset();
+        s_mock.corrupt_readback = s_profile_writes[i].addr;
+        assert(board_gauge_configure_capacity() == ESP_ERR_INVALID_RESPONSE);
+        assert(s_mock.mac_writes == i + 1 && s_mock.cfg_exits == 1 && s_mock.seals == 1);
+    }
+
     _mock_reset();
     s_mock.wrong_design = true;
     assert(board_gauge_configure_capacity() == ESP_ERR_INVALID_RESPONSE);
@@ -500,31 +597,35 @@ static void test_config_cleanup_and_readback(void)
     s_mock.fault_exit = true;
     s_mock.fault_seal = true;
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.seals == 1 && s_mock.cfg_exits == 1 && s_mock.design == 65);
-
+    _assert_new_profile();
+    assert(s_mock.seals == 1 && s_mock.cfg_exits == 1);
+    assert(s_mock.design == 65 && s_mock.fcc == 75);
     _mock_detach();
 }
 
 static void test_host_reset_during_update(void)
 {
     _mock_attach();
-    /* The near-full window was committed but capacities are still old. */
+    /* Part of the profile was committed, but the final config is still old. */
     _mock_reset();
     s_mock.opstatus = 0x422;
-    s_mock.ram[0x6c] = 5;
+    s_mock.ram[0x6c] = 6;
     assert(board_gauge_configure_capacity() == ESP_OK);
+    _assert_new_profile();
     assert(s_mock.seals == 1 && s_mock.cfg_enters == 1 && s_mock.cfg_exits == 2);
-    assert(!s_mock.nearfull_writes && s_mock.mac_writes == 1 && s_mock.design == 65);
+    assert(s_mock.nearfull_writes == 1 && s_mock.mac_writes == 5 && s_mock.design == 65);
+    assert(s_mock.reinits == 2 && s_mock.fcc == 75);
 
-    /* A host reset between the final commit and exit leaves the gauge in
-     * update mode with the old standard words until reinitialization. */
+    /* A host reset after the final commit leaves new RAM with old standard values. */
+    uint8_t committed[sizeof(s_mock.ram)];
+    memcpy(committed, s_mock.ram, sizeof(committed));
     _mock_reset();
     s_mock.opstatus = 0x422;
-    s_mock.ram[0x6c] = 5;
-    s_mock.ram[0x9d] = s_mock.ram[0x9f] = 0;
-    s_mock.ram[0x9e] = s_mock.ram[0xa0] = 65;
+    memcpy(s_mock.ram, committed, sizeof(committed));
     assert(board_gauge_configure_capacity() == ESP_OK);
-    assert(s_mock.reinits == 1 && s_mock.seals == 1 && !s_mock.mac_writes && s_mock.design == 65);
+    _assert_new_profile();
+    assert(s_mock.reinits == 1 && s_mock.seals == 1 && !s_mock.mac_writes);
+    assert(s_mock.design == 65 && s_mock.fcc == 75);
     _mock_detach();
 }
 
@@ -542,13 +643,14 @@ static void test_timeout_at_each_transfer(void)
         _mock_attach();
         const esp_err_t err = board_gauge_configure_capacity();
         assert(s_mock.transfers >= i && (s_mock.opstatus & 0x406) == 6);
-        assert(err == ESP_ERR_TIMEOUT || (err == ESP_OK && s_mock.design == 65 && s_mock.fcc == 65));
+        assert(err == ESP_ERR_TIMEOUT || (err == ESP_OK && s_mock.design == 65 && s_mock.fcc == 75));
         _mock_detach();
 
         /* Simulate a host reboot, keeping the gauge and its RAM powered. */
         _mock_attach();
         assert(board_gauge_configure_capacity() == ESP_OK);
-        assert(s_mock.design == 65 && s_mock.fcc == 65 && (s_mock.opstatus & 0x406) == 6);
+        _assert_new_profile();
+        assert(s_mock.design == 65 && s_mock.fcc == 75 && (s_mock.opstatus & 0x406) == 6);
         _mock_detach();
     }
 }
@@ -557,7 +659,7 @@ int main(void)
 {
     assert(board_gauge_configure_capacity() == ESP_ERR_NOT_FOUND);
     test_stock_profile_and_retained_learned_fcc();
-    test_interim_profile_skips_nearfull_window();
+    test_old_profile_migration();
     test_delayed_fcc_after_reinit();
     test_rejected_states_never_enter_config();
     test_invalid_source_or_response();
